@@ -1,0 +1,15 @@
+# RBV1 – phần mềm cần có (Ubuntu 24.04 + ROS 2 Jazzy)
+#
+# Gói chạy bằng Python của hệ thống đi kèm ROS 2, KHÔNG dùng venv (venv không thấy rclpy cài bằng apt).
+# Ubuntu 24.04 chặn "pip install" vào Python hệ thống → cài bằng apt:
+#
+#   sudo apt update
+#   sudo apt install ros-jazzy-desktop ros-jazzy-rtabmap-ros ros-jazzy-robot-localization \
+#                    ros-jazzy-nav2-map-server ros-jazzy-rosbag2-storage-mcap python3-numpy python3-yaml
+#
+# FAST-LIO2 (GitHub hku-mars/FAST_LIO, có vá) build từ mã nguồn bằng:  bash scripts/install_fastlio.sh
+#
+# Danh sách thư viện Python mà code của gói import (để đối chiếu; tên gói pip tương ứng):
+numpy          # python3-numpy
+PyYAML         # python3-yaml
+# rclpy, launch, launch_ros, nav_msgs, geometry_msgs, sensor_msgs, tf2_ros, python_qt_binding: có sẵn trong ros-jazzy-desktop

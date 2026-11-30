@@ -1,0 +1,184 @@
+# =====================================================================
+#  CẤU HÌNH RBV1 – robot VKIST: 2 × LiDAR Unitree L2 (trước + sau) + IMU HWT905, ROS 2 Jazzy
+#  Pipeline: FAST-LIO2 (odometry LiDAR + IMU) → RTAB-Map (đồ thị keyframe, nối vòng LiDAR, lưới 2D) → /map + /odom
+#  Dùng chung cho VẼ BẢN ĐỒ (run_mapping.py) và ĐỊNH VỊ (run_localization.py).
+#  Mục "localization_lite" (tên khoá dinh_vi_nhe) ghi đè thêm khi định vị để chạy nhẹ hơn.
+#  Giá trị = cấu hình đã kiểm trên 3 bộ dữ liệu VKIST (newdata 13/10, newdata1 + newdata2 15/10) và trên robot 27/10.
+#  Các mục đánh dấu ◄ là chỗ cần xem lại khi robot đổi cảm biến / vị trí lắp.
+# =====================================================================
+
+run:
+  source: live                # live = cảm biến thật; khi chạy --bag, pipeline tự chuyển sang bag (đồng hồ /clock)
+  bag_slam: ""
+  bag_localization: ""
+  bag_rate: 1.0
+  localization: false         # pipeline tự đặt theo lệnh (run_mapping / run_localization)
+  database: rtabmap.db
+
+topics:
+  imu: /imu/data_raw          # ◄ topic IMU của driver (sensor_msgs/Imu)
+  imu_filter: true
+
+frames:
+  map: map
+  odom: odom
+  base: base_link
+  imu: imu_link               # ◄ frame_id của IMU
+  tf_base_to_imu:             # ◄ vị trí lắp IMU so với base_link (m, rad)
+    x: 0.0
+    y: 0.0
+    z: 0.0
+    roll: 0.0
+    pitch: 0.0
+    yaw: -1.5708
+  publish_static_tf: true     # true: launch tự phát TF base_link → LiDAR/IMU (robot KHÔNG phát /tf_static)
+
+lidar1:                       # LiDAR TRƯỚC
+  topic: /lidar_front/points  # ◄
+  frame: lidar_front          # ◄
+  tf_base_to_lidar1:          # ◄ vị trí lắp (m, rad)
+    x: 0.3545
+    y: 0.0000
+    z: 0.0445
+    roll: 0.0
+    pitch: 0.0
+    yaw: 0.0
+
+lidar2:                       # LiDAR SAU
+  enabled: true
+  topic: /lidar_rear/points   # ◄
+  frame: lidar_rear           # ◄
+  tf_base_to_lidar2:          # ◄ vị trí lắp (m, rad)
+    x: -0.3545
+    y: 0.0
+    z: 0.0445
+    roll: 0.0
+    pitch: 0.0
+    yaw: 3.16515              # ◄ 180° + 1,35°, hiệu chỉnh từ dữ liệu 15/10 (giá đỡ LiDAR sau lệch so với bản vẽ 180°).
+                              #   Dữ liệu 13/10 cần 3.1573. Sai góc này → bản đồ cong.
+
+lidar:                        # thông số chung cho 2 LiDAR
+  expected_update_rate: 18.0  # Hz, ≈ 1,5 × tần số LiDAR (12 Hz)
+  voxel_size: 0.05            # m, lọc điểm cho ICP của RTAB-Map
+  deskewing: true
+  deskewing_slerp: true
+  min_loop_closure_overlap: 0.2
+  tf_wait: 2.5                # s, chờ TF tối đa
+  scan_queue: 40
+
+lio:                          # FAST-LIO2 [GitHub hku-mars/FAST_LIO nhánh ROS2, có vá – install_fastlio.sh tự build]
+  enabled: true
+  mode: truc_tiep             # FAST-LIO là odometry duy nhất (không chạy icp_odometry của RTAB-Map)
+  hai_lidar: true             # ghép LiDAR sau vào LiDAR trước bằng src/nodes/dual_lidar_merger.py
+  may_diem_fastlio: true      # RTAB-Map dùng đám điểm FAST-LIO đã sửa méo (cần bản vá patch_lightweight.py)
+  omp_cho: passive            # luồng OpenMP của FAST-LIO ngủ khi chờ (bớt CPU)
+  fastlio:                    # thông số FAST-LIO (điều chỉnh từ FAST_LIO/config/velodyne.yaml)
+    feature_extract_enable: false
+    point_filter_num: 1
+    max_iteration: 4
+    filter_size_surf: 0.15    # m, lọc điểm lần quét
+    filter_size_map: 0.15     # m, lọc điểm bản đồ nội bộ
+    cube_side_length: 150.0   # m, khối bản đồ nội bộ quanh robot
+    runtime_pos_log_enable: false
+    map_file_path: "/tmp/fastlio.pcd"
+    common:
+      time_sync_en: false
+      time_offset_lidar_to_imu: 0.0
+    preprocess:
+      lidar_type: 2           # 2 = kiểu Velodyne (L2 có trường time + ring)
+      scan_line: 18
+      scan_rate: 12
+      timestamp_unit: 0       # time từng điểm tính bằng giây
+      blind: 0.5              # m, bỏ điểm quá gần
+    mapping:
+      acc_cov: 0.1
+      gyr_cov: 0.1
+      b_acc_cov: 0.0001
+      b_gyr_cov: 0.0001
+      fov_degree: 360.0
+      det_range: 40.0
+      extrinsic_est_en: false
+      ep_mat_phang: true      # ép chạy trên mặt phẳng (z = 0, roll = pitch = 0) – cần bản vá patch_planar_constraint.py
+    publish:
+      path_en: false
+      scan_publish_en: false
+      dense_publish_en: false
+      scan_bodyframe_pub_en: false
+    pcd_save:
+      pcd_save_en: false
+      interval: -1
+  tf_body_to_base:            # base_link trong khung body (= khung IMU)
+    x: 0
+    y: 0
+    z: 0
+    roll: 0
+    pitch: 0
+    yaw: 1.5708
+  odom_topic: /odom           # đầu ra cho planner (nav_msgs/Odometry), do robot_localization phát; '' = tắt
+  odom_tren_ban_do: true      # /odom ở khung map (đã cộng phần định vị của RTAB-Map)
+
+odom_ekf:                     # robot_localization ekf_node: FAST-LIO2 (x, y, yaw) + con quay IMU → /odom
+  frequency: 25.0             # Hz phát /odom (đoán tới giờ hiện tại giữa 2 vị trí FAST-LIO2 ~12 Hz)
+  sensor_timeout: 0.2         # s
+  predict_to_current_time: true
+  smooth_lagged_data: true    # vị trí FAST-LIO2 tới trễ ~0,1 s so với IMU → cho xử lý lùi
+  history_length: 1.0         # s
+  print_diagnostics: false
+  # launch tự đặt: two_d_mode true, publish_tf false, world_frame = map (odom_tren_ban_do true) hoặc camera_init,
+  #   base_link_frame = frames.base, odom0 = vị trí FAST-LIO2 ở khung base_link, imu0 = topics.imu (vận tốc quay trục z).
+  #   Khoá khác ghi ở đây (tên tham số ekf_node) sẽ ghi đè.
+
+loop_closure:                 # nối vòng của RTAB-Map
+  che_do: bat                 # bat = bật (nối chặt, loại nối sai); tat = tắt (lượt ngắn). Ghi đè: --loop on|off
+
+rtabmap:                      # tham số node rtabmap (tên theo RTAB-Map, giá trị dạng chuỗi)
+  RGBD/CreateOccupancyGrid: "true"
+  Grid/Sensor: "0"            # lưới 2D dựng từ LiDAR
+  Grid/3D: "false"
+  Grid/CellSize: "0.05"       # m, cỡ ô bản đồ 2D
+  Grid/RangeMax: "20"         # m
+  Grid/RayTracing: "true"
+  Grid/NormalsSegmentation: "true"
+  Grid/MinClusterSize: "3"
+  Grid/ClusterRadius: "0.2"
+  Grid/MaxGroundAngle: "45"
+  Grid/MaxGroundHeight: "-0.05"   # m so với base_link
+  Grid/MaxObstacleHeight: "1.5"   # m, vật cản cao hơn mức này không lên bản đồ 2D
+  Grid/FootprintHeight: "0.0"
+  Grid/FootprintLength: "0.0"
+  Grid/FootprintWidth: "0.0"
+  GridGlobal/OccupancyThr: "0.5"
+  GridGlobal/ProbMiss: "0.45"
+  GridGlobal/MinSize: "100"       # m, khung bản đồ tối thiểu (tự nới khi robot ra ngoài)
+  GridGlobal/MaxNodes: "0"
+  Reg/Force3DoF: "true"           # sàn phẳng: chỉ x, y, góc quay
+  RGBD/ProximityAngle: "180"      # nối vòng cả khi đi ngược chiều
+  Icp/MaxCorrespondenceDistance: "2.0"   # nối vòng: cặp điểm xa nhất (dò 28/11 trên bag vòng kín 20/11 11:07)
+  Icp/MaxTranslation: "3"              # nối vòng: độ sửa lớn nhất (m)
+  Icp/CorrespondenceRatio: "0.05"      # nối vòng: tỉ lệ điểm khớp tối thiểu
+  Icp/Iterations: "30"
+  map_always_update: false        # định vị: /map phát 1 lần (TRANSIENT_LOCAL)
+
+dinh_vi_nhe:                  # localization_lite – CHỈ áp khi định vị (bản đồ không đổi)
+  bat: true
+  lio:
+    fastlio:
+      filter_size_surf: 0.2
+      filter_size_map: 0.2
+      max_iteration: 3
+  rtabmap:
+    RGBD/CreateOccupancyGrid: "false"
+    Icp/VoxelSize: "0.1"
+    Icp/Iterations: "15"
+
+map_saver:
+  free_thresh: 0.196
+  occupied_thresh: 0.65
+
+initial_pose:
+  x: 0.0
+  y: 0.0
+  yaw: 0.0
+
+plot:
+  grid_line_spacing: 1.0

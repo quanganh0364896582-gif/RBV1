@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+
+# Kết quả chạy nằm ngoài gói (~/RBV1_output); phòng khi ai đó đặt OUTPUT_DIR trong gói
+output/
+outputs/
+
+# Dữ liệu lớn
+*.bag
+*.db3
+*.mcap
+
+# Data & Maps
+maps/
+data/
+*.db
+*.pgm
+*.pcd
+*.bag
