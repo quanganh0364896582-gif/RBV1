@@ -66,7 +66,6 @@ Nếu bỏ qua bước FAST-LIO2, lần chạy đầu sẽ tự gọi `scripts/i
 cd RBV1
 python3 run_mapping.py                            # robot: vẽ bản đồ (driver đã bật), Ctrl+C để lưu
 python3 run_localization.py                       # robot: định vị trên bản đồ mới nhất
-python3 run_localization.py --map vkist_floor2    # robot: định vị trên bản đồ VKIST có sẵn
 python3 run_mapping.py --bag /duong/dan/bag       # máy tính: vẽ bản đồ từ dữ liệu có sẵn
 ```
 
