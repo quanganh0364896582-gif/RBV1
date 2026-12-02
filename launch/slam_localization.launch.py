@@ -350,7 +350,10 @@ def launch_setup(context: LaunchContext, *args, **kwargs):
     # (tuỳ chọn) loop_closure.che_do: CÔNG TẮC loop closure khi VẼ BẢN ĐỒ (đo trên dataset 13/10, 2026-10-14):
     #   tat – tắt loop: vị trí = odometry (FAST-LIO). Tốt nhất khi odometry đã đúng và lượt ngắn (LIO67: mọi vùng ±0,25°)
     #   bat – bật loop CHẶT: dự phòng cho lượt dài/khu rộng, odometry trôi tích luỹ (LIO70: lệch thêm ≤0,8°)
-    #   Cả hai: loại nối vòng làm đồ thị sai nhiều (RGBD/OptimizeMaxError 1).
+    #   Cả hai: loại nối vòng làm đồ thị sai nhiều (RGBD/OptimizeMaxError, xem dưới).
+    #   RGBD/OptimizeMaxError (loại cả đợt nối vòng nếu sau tối ưu có cạnh sai quá N lần độ lệch chuẩn):
+    #     vẽ bản đồ 2 (02/12/2026: bag 20/11 11:07 chạy 4 lần, trượt dọc hành lang dưới phải 0,04–0,08 m ở 3/4 lần,
+    #     trước là 1: 0,11–0,54 m; bản vẽ tầng 2 không kém đi), định vị giữ 1 (đã thử nhiều trên robot).
     #   Ghi đè lúc chạy: ros2 launch ... che_do_loop:=bat   (src/pipeline/run_pipeline.sh: LOOP=bat)
     #   Định vị (localization) KHÔNG áp 'tat': RTAB-Map cần dò chỗ cũ để bám bản đồ.
     loop_arg = LaunchConfiguration('che_do_loop').perform(context)
@@ -358,7 +361,8 @@ def launch_setup(context: LaunchContext, *args, **kwargs):
     if che_do_loop not in ('', 'tat', 'bat'):
         raise RuntimeError("loop_closure.che_do / che_do_loop phải là 'tat' hoặc 'bat', không phải '%s'" % che_do_loop)
     if che_do_loop:
-        rtabmap_parameters.update({'RGBD/LoopClosureIdentityGuess': 'false', 'RGBD/OptimizeMaxError': '1'})
+        rtabmap_parameters.update({'RGBD/LoopClosureIdentityGuess': 'false',
+                                   'RGBD/OptimizeMaxError': '1' if localization else '2'})
         if che_do_loop == 'bat':
             rtabmap_parameters['odom_tf_angular_variance'] = 0.0001   # tin góc FAST-LIO hơn → loop khó bẻ góc phòng
         elif not localization:
