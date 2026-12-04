@@ -156,6 +156,7 @@ rtabmap:                      # tham số node rtabmap (tên theo RTAB-Map, giá
   Icp/MaxCorrespondenceDistance: "2.0"   # nối vòng: cặp điểm xa nhất (dò 28/11 trên bag vòng kín 20/11 11:07)
   Icp/MaxTranslation: "3"              # nối vòng: độ sửa lớn nhất (m)
   Icp/CorrespondenceRatio: "0.05"      # nối vòng: tỉ lệ điểm khớp tối thiểu
+  RGBD/OptimizeMaxErrorRepairRadius: "1"   # remove an old loop link rejected twice in a row (stops chained rejections)
   Icp/Iterations: "30"
   map_always_update: false        # định vị: /map phát 1 lần (TRANSIENT_LOCAL)
 
