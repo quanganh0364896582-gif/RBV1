@@ -29,6 +29,7 @@ Kết quả: `~/RBV1_output/maps/<ngày_giờ>/`
 | `map.pgm`, `map.yaml` | bản đồ 2D chuẩn ROS (Nav2 `map_server` nạp được), ô 0,05 m |
 | `rtabmap.db` | cơ sở dữ liệu RTAB-Map, **cần cho định vị** |
 | `start_pose.txt` | chỗ xuất phát trên bản đồ: `x y góc_độ` |
+| `range_scale.txt` | hệ số hiệu chỉnh cự ly 2 LiDAR đã dùng khi vẽ (`trước sau`); định vị dùng lại đúng hệ số này |
 | `optimized_trajectory.txt` | quỹ đạo robot đã tối ưu (TUM) |
 
 ## 2. Định vị

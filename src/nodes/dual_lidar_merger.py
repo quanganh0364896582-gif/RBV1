@@ -11,6 +11,8 @@ Tham số:
   front_topic, rear_topic, out_topic
   tf_front, tf_rear : [x, y, z, roll, pitch, yaw] của từng LiDAR so với base_link (lấy từ yaml)
   max_dt            : lệch giờ tối đa để ghép (giây, mặc định 0.05)
+  range_scale_front, range_scale_rear : hệ số hiệu chỉnh cự ly của từng LiDAR (nhân x y z trong khung chính LiDAR đó,
+                      mặc định 1.0 = không đổi). Bù bản đồ bị ngắn khi robot chạy (đo bằng hàng cột sảnh tầng 1, 2026-12-05).
 """
 import math
 from collections import deque
@@ -60,6 +62,8 @@ class DualLidarMerger(Node):
         T = np.linalg.inv(pose_to_matrix(p('tf_front', [0.0] * 6))) @ pose_to_matrix(p('tf_rear', [0.0] * 6))   # khung sau → khung trước
         self.R, self.t = T[:3, :3].astype(np.float32), T[:3, 3].astype(np.float32)
         self.max_dt = p('max_dt', 0.05)
+        self.k_front = float(p('range_scale_front', 1.0))
+        self.k_rear = float(p('range_scale_rear', 1.0))
         self.rear = deque(maxlen=10)
         self.cho = deque()
         self.create_subscription(PointCloud2, p('rear_topic', '/lidar_rear/points'), self.cb_rear, 20)
@@ -93,10 +97,16 @@ class DualLidarMerger(Node):
     def publish_merged(self, f, r):
         """Đổi điểm LiDAR sau (r) sang khung LiDAR trước, chỉnh time từng điểm theo giờ chung, sắp theo time rồi phát. r = None: chỉ phát LiDAR trước (f)."""
         a = to_arr(f).copy()
+        if self.k_front != 1.0:
+            for c in 'xyz':
+                a[c] *= np.float32(self.k_front)
         t0 = tf = stamp(f)
         out_stamp = f.header.stamp
         if r is not None:
             b = to_arr(r).copy()
+            if self.k_rear != 1.0:
+                for c in 'xyz':
+                    b[c] *= np.float32(self.k_rear)
             tr = stamp(r)
             xyz = np.stack([b['x'], b['y'], b['z']], 1) @ self.R.T + self.t
             b['x'], b['y'], b['z'] = xyz[:, 0], xyz[:, 1], xyz[:, 2]

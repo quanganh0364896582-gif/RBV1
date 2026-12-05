@@ -8,6 +8,18 @@
 - `lidar1.tf_base_to_lidar1`, `lidar2.tf_base_to_lidar2`, `frames.tf_base_to_imu`: vị trí lắp (m, rad).
   **Góc LiDAR sau (`lidar2...yaw`) rất nhạy:** lệch 0,5° là bản đồ cong rõ. Giá trị hiện tại `3.16515` (180° + 1,35°)
   hiệu chỉnh từ dữ liệu 15/10; dữ liệu 13/10 cần `3.1573` → giá đỡ có thể xê dịch, nên kiểm lại sau khi tháo lắp.
+- `lidar1.range_scale`, `lidar2.range_scale` (hiện `1.018`): hệ số hiệu chỉnh cự ly của từng LiDAR. Không có hệ số này
+  thì bản đồ **ngắn khoảng 1,6–2 %** khi robot chạy: hàng cột sảnh tầng 1 (bản vẽ 7,8 m/nhịp) ra 0,982–0,984, và ra
+  0,998–1,002 khi đặt `1.018`. Bản đồ tầng 2 khi đó trùng bản vẽ (cánh trên lệch 2–11 cm thay vì 1–1,6 m).
+  Hệ số này được **lưu cùng bản đồ** (`range_scale.txt`); khi định vị, gói dùng đúng hệ số của bản đồ. Bản đồ cũ
+  không có file thì dùng `1.0`, như lúc vẽ. Đo bằng dữ liệu 20/11; dữ liệu 15/10 cần khoảng `1.009`, nên **cần đo lại
+  khi thay, lau hoặc tháo lắp LiDAR**: chạy một vòng sảnh tầng 1 rồi so khoảng cách cột (nhóm SLAM có công cụ).
+- `rtabmap.RGBD/ProximityPathMaxNeighbors: "5"` (vẽ bản đồ): khi tìm chỗ cũ, ghép 5 lần quét lân cận để ICP có thêm chi tiết
+  (cửa, đầu tường), nên ít trượt dọc hành lang dài. Bag 20/11 11:07: 7/9 lượt không trượt (0,02–0,05 m), 2 lượt còn
+  trượt 0,45–0,72 m; không có thì 2/4 lượt trượt 0,46–0,53 m. Chỉ có tác dụng khi `range_scale` đúng. Định vị giữ `1`
+  (mục `dinh_vi_nhe`).
+- Ngưỡng loại nối vòng khi vẽ bản đồ `RGBD/OptimizeMaxError` = `2.5` (đặt trong launch; định vị giữ `1`). Khi robot
+  quay lại hành lang dài đã trôi 0,5–0,9 m, ngưỡng `2` loại hết các mối nối mới (dù đúng) nên hành lang bị vẽ 2 lần.
 - `frames.publish_static_tf: true` vì robot không phát `/tf_static`. Nếu robot tự phát thì đặt `false`.
 - `rtabmap.Grid/MaxObstacleHeight` (1,5 m): vật cao hơn không lên bản đồ 2D.
 - `odom_ekf`: thông số robot_localization `ekf_node` phát `/odom` (tần số 25 Hz, cửa sổ xử lý trễ); tên khoá theo
@@ -38,5 +50,9 @@ Muốn dùng cấu hình khác: chép file thành tên mới trong `configs/` r�
 - `/odom` do robot_localization đoán tiếp theo con quay IMU: FAST-LIO2 chậm/dừng thì `/odom` vẫn phát (không có chốt
   ngừng phát khi vị trí cũ).
 - Bản đồ toà lớn đi theo kiểu đi–về cùng đường (không khép vòng) vẫn có thể cong dần ở đầu xa. Bản đồ
-  `maps/vkist_floor2` lệch so với bản vẽ mặt bằng tới vài mét ở cánh trên. Bản đồ vẫn nhất quán nên định vị vẫn bám được.
+  `maps/vkist_floor2` (vẽ 15/10, chưa có `range_scale`) lệch so với bản vẽ mặt bằng tới vài mét ở cánh trên. Bản đồ vẫn
+  nhất quán nên định vị vẫn bám được. Nên vẽ lại bằng cấu hình hiện tại, đi một vòng kín.
+- Vẽ bản đồ: khoảng 2/9 lượt còn trượt 0,45–0,72 m dọc hành lang dài khi robot quay lại chỗ đó mà đã trôi > ~0,6 m
+  (mối nối mới bị ngưỡng `OptimizeMaxError` loại). Lúc thu dữ liệu nên đi chậm và dừng 2–3 s ở đầu hành lang dài.
+- Hệ số `range_scale` phụ thuộc tình trạng cảm biến (từ 13/11 LiDAR trước mất điểm phía trên); đổi tình trạng thì đo lại.
 - Robot chạy trên sàn phẳng (FAST-LIO2 bị ép mặt phẳng); không dùng cho dốc / cầu thang.

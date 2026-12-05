@@ -243,6 +243,11 @@ def launch_setup(context: LaunchContext, *args, **kwargs):
     #   sửa méo từng LiDAR riêng, rồi point_cloud_aggregator ghép 2 đám điểm thành 1 (trong khung base).
     #   ICP và rtabmap dùng đám đã ghép, như khi chỉ có 1 LiDAR.
     L2c = cfg.get('lidar2') or {}
+    # Hệ số hiệu chỉnh cự ly (bù bản đồ ngắn khi chạy, đo bằng hàng cột sảnh tầng 1): yaml, tham số launch ghi đè
+    _rsf = LaunchConfiguration('range_scale_front').perform(context).strip()
+    _rsr = LaunchConfiguration('range_scale_rear').perform(context).strip()
+    range_scale_front = float(_rsf) if _rsf else float((cfg.get('lidar1') or {}).get('range_scale', 1.0))
+    range_scale_rear = float(_rsr) if _rsr else float(L2c.get('range_scale', 1.0))
     lidar2 = _bool(L2c.get('enabled', False))
     if lidar2:
         lidar2_topic = L2c['topic']
@@ -352,8 +357,9 @@ def launch_setup(context: LaunchContext, *args, **kwargs):
     #   bat – bật loop CHẶT: dự phòng cho lượt dài/khu rộng, odometry trôi tích luỹ (LIO70: lệch thêm ≤0,8°)
     #   Cả hai: loại nối vòng làm đồ thị sai nhiều (RGBD/OptimizeMaxError, xem dưới).
     #   RGBD/OptimizeMaxError (loại cả đợt nối vòng nếu sau tối ưu có cạnh sai quá N lần độ lệch chuẩn):
-    #     vẽ bản đồ 2 (02/12/2026: bag 20/11 11:07 chạy 4 lần, trượt dọc hành lang dưới phải 0,04–0,08 m ở 3/4 lần,
-    #     trước là 1: 0,11–0,54 m; bản vẽ tầng 2 không kém đi), định vị giữ 1 (đã thử nhiều trên robot).
+    #     vẽ bản đồ 2,5 (05/12/2026, cùng range_scale 1.018 + ProximityPathMaxNeighbors 5: khi quay lại hành lang dài
+    #     đã trôi 0,5–0,9 m, ngưỡng 2 loại hết các mối nối MỚI đúng → trượt 0,72 m; 2,5 sửa còn 0,02 m, không hại lượt tốt;
+    #     3 lại tệ hơn. Trước đó 02/12: 2 thay 1), định vị giữ 1 (đã thử nhiều trên robot).
     #   Ghi đè lúc chạy: ros2 launch ... che_do_loop:=bat   (src/pipeline/run_pipeline.sh: LOOP=bat)
     #   Định vị (localization) KHÔNG áp 'tat': RTAB-Map cần dò chỗ cũ để bám bản đồ.
     loop_arg = LaunchConfiguration('che_do_loop').perform(context)
@@ -362,7 +368,7 @@ def launch_setup(context: LaunchContext, *args, **kwargs):
         raise RuntimeError("loop_closure.che_do / che_do_loop phải là 'tat' hoặc 'bat', không phải '%s'" % che_do_loop)
     if che_do_loop:
         rtabmap_parameters.update({'RGBD/LoopClosureIdentityGuess': 'false',
-                                   'RGBD/OptimizeMaxError': '1' if localization else '2'})
+                                   'RGBD/OptimizeMaxError': '1' if localization else '2.5'})
         if che_do_loop == 'bat':
             rtabmap_parameters['odom_tf_angular_variance'] = 0.0001   # tin góc FAST-LIO hơn → loop khó bẻ góc phòng
         elif not localization:
@@ -501,7 +507,10 @@ def launch_setup(context: LaunchContext, *args, **kwargs):
                      '-p', 'use_sim_time:=%s' % str(use_sim_time).lower(),
                      '-p', 'front_topic:=%s' % lidar_topic, '-p', 'rear_topic:=%s' % lidar2_topic,
                      '-p', 'out_topic:=/lidar_lio/points',
-                     '-p', 'tf_front:=%s' % v6(tf_lidar1), '-p', 'tf_rear:=%s' % v6(L2c['tf_base_to_lidar2'])],
+                     '-p', 'tf_front:=%s' % v6(tf_lidar1), '-p', 'tf_rear:=%s' % v6(L2c['tf_base_to_lidar2']),
+                     # hệ số hiệu chỉnh cự ly từng LiDAR (yaml lidar1/lidar2.range_scale, mặc định 1.0;
+                     # tham số launch range_scale_front/rear ghi đè – định vị dùng hệ số đã lưu cùng bản đồ)
+                     '-p', 'range_scale_front:=%s' % range_scale_front, '-p', 'range_scale_rear:=%s' % range_scale_rear],
                 output='screen'))
             lio_params['common.lid_topic'] = '/lidar_lio/points'
         if may_diem:   # FAST-LIO phát đám điểm đã sửa méo (chỉ x y z intensity) cho RTAB-Map, không phát mây khung thế giới
@@ -530,7 +539,7 @@ def launch_setup(context: LaunchContext, *args, **kwargs):
 
 
 def generate_launch_description():
-    """Điểm vào của ros2 launch: khai báo tham số dòng lệnh (config, localization, database, che_do_loop)."""
+    """Điểm vào của ros2 launch: khai báo tham số dòng lệnh (config, localization, database, che_do_loop, range_scale_*)."""
     here = os.path.dirname(os.path.abspath(__file__))
     return LaunchDescription([
         DeclareLaunchArgument('config', default_value=os.path.join(here, '..', 'configs', 'unitree_l2_dual_lidar.yaml'),
@@ -541,5 +550,9 @@ def generate_launch_description():
                               description='Ghi đè run.database. Để trống = theo file cấu hình'),
         DeclareLaunchArgument('che_do_loop', default_value='',
                               description='Ghi đè loop_closure.che_do (tat/bat). Để trống = theo file cấu hình'),
+        DeclareLaunchArgument('range_scale_front', default_value='',
+                              description='Ghi đè lidar1.range_scale (định vị: hệ số lưu cùng bản đồ). Để trống = theo file cấu hình'),
+        DeclareLaunchArgument('range_scale_rear', default_value='',
+                              description='Ghi đè lidar2.range_scale. Để trống = theo file cấu hình'),
         OpaqueFunction(function=launch_setup),
     ])

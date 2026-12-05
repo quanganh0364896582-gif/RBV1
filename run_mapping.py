@@ -5,7 +5,7 @@
   python3 run_mapping.py --bag <bag>     data có sẵn: phát xong tự lưu
   python3 run_mapping.py --help          mọi tuỳ chọn
 
-Kết quả: ~/RBV1_output/maps/<ngày_giờ>/ (rtabmap.db, map.pgm, map.yaml, start_pose.txt, optimized_trajectory.txt). Xem README.md.
+Kết quả: ~/RBV1_output/maps/<ngày_giờ>/ (rtabmap.db, map.pgm, map.yaml, start_pose.txt, range_scale.txt, optimized_trajectory.txt). Xem README.md.
 """
 import os
 import sys

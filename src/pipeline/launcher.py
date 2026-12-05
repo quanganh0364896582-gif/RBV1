@@ -6,7 +6,7 @@ Chuẩn bị mọi thứ rồi gọi src/pipeline/run_pipeline.sh:
   1. Đọc tuỳ chọn dòng lệnh, file cấu hình (mặc định configs/unitree_l2_dual_lidar.yaml).
   2. Kiểm gói ROS 2 bắt buộc (rtabmap, robot_localization, nav2_map_server) và FAST-LIO2 trong workspace ~/vkist_ws (đổi bằng VKIST_WS): thiếu hoặc thiếu bản vá → tự chạy install_fastlio.sh.
   3. Chọn thư mục bản đồ (gốc đổi bằng OUTPUT_DIR, mặc định ~/RBV1_output):
-       vẽ bản đồ : maps/<ngày_giờ>/  rtabmap.db, map.pgm/.yaml, start_pose.txt, optimized_trajectory.txt
+       vẽ bản đồ : maps/<ngày_giờ>/  rtabmap.db, map.pgm/.yaml, start_pose.txt, range_scale.txt, optimized_trajectory.txt
        định vị   : chỉ ĐỌC thư mục bản đồ (không ghi gì)
   4. Cảm biến thật: chờ driver phát DỮ LIỆU 2 LiDAR + IMU.  Data có sẵn (--bag): tìm thư mục bag, ROS_DOMAIN_ID riêng.
   5. Chạy run_pipeline.sh. Ctrl+C trên terminal đi thẳng vào run_pipeline.sh (dừng + lưu an toàn); lớp này chờ nó xong.

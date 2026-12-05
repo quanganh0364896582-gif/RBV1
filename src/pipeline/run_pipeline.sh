@@ -15,7 +15,7 @@
 #        + optimized_trajectory.txt
 #  Biến môi trường:
 #     CONFIG       file cấu hình (bắt buộc)
-#     MAP_DIR      thư mục bản đồ: rtabmap.db, map.pgm/.yaml, start_pose.txt (vẽ: ghi vào; định vị: chỉ đọc)
+#     MAP_DIR      thư mục bản đồ: rtabmap.db, map.pgm/.yaml, start_pose.txt, range_scale.txt (vẽ: ghi vào; định vị: chỉ đọc)
 #     RUN_LOG      file nhận đầu ra của các node (mặc định /tmp/rbv1_<chế độ>.log, ghi đè mỗi lượt)
 #     BAG          chạy data có sẵn: phát bag thay cho cảm biến thật; phát xong tự lưu và dừng
 #     BAG_RATE     tốc độ phát bag (vd 0.5);  BAG_TOPICS  chỉ phát các topic này
@@ -95,8 +95,18 @@ echo "== Bắt đầu: $MODE  (cấu hình: $CFG)${LOOP:+  nối vòng: $LOOP}"
 
 # ---- 2. Khởi động các node ROS 2 ----
 # setsid: tách nhóm tiến trình riêng, để Ctrl+C chỉ báo cho script này (lưu bản đồ trước rồi mới tắt RTAB-Map)
+# Hệ số hiệu chỉnh cự ly 2 LiDAR (range_scale): vẽ bản đồ theo file cấu hình rồi LƯU vào range_scale.txt của bản đồ;
+# định vị dùng đúng hệ số đã lưu cùng bản đồ (bản đồ cũ không có file = 1.0) để lần quét khớp cùng tỉ lệ với bản đồ.
+RS_ARGS=""
+if [ "$MODE" = localization ]; then
+  RSF=1.0; RSR=1.0
+  [ -f "$MAP_DIR/range_scale.txt" ] && read -r RSF RSR < "$MAP_DIR/range_scale.txt"
+  RSF=${RSF:-1.0}; RSR=${RSR:-$RSF}
+  RS_ARGS="range_scale_front:=$RSF range_scale_rear:=$RSR"
+  echo "   Hệ số cự ly theo bản đồ: LiDAR trước $RSF, sau $RSR"
+fi
 setsid ros2 launch "$PKG/launch/slam_localization.launch.py" config:="$CFG" localization:=$LOC \
-  database:="$MAP_DIR/rtabmap.db" ${LOOP:+che_do_loop:=$LOOP} > "$LOG" 2>&1 &
+  database:="$MAP_DIR/rtabmap.db" ${LOOP:+che_do_loop:=$LOOP} $RS_ARGS > "$LOG" 2>&1 &
 LPID=$!
 
 # ---- 3. Ghim nhân CPU nhanh ----
@@ -266,6 +276,12 @@ if [ -n "$XP" ]; then
   echo "   Chỗ xuất phát trên bản đồ (x y góc°): $XP  → start_pose.txt"
   echo "   Lần sau đặt robot ĐÚNG chỗ này rồi chạy:  ${LOCALIZATION_HINT:-CONFIG=$CONFIG MAP_DIR=$MAP_DIR bash run_pipeline.sh localization}"
 fi
+# Hệ số hiệu chỉnh cự ly đã dùng khi vẽ → định vị trên bản đồ này dùng lại đúng hệ số đó
+python3 -c "
+import sys, yaml
+c = yaml.safe_load(open(sys.argv[1], encoding='utf-8')) or {}
+print(float((c.get('lidar1') or {}).get('range_scale', 1.0)), float((c.get('lidar2') or {}).get('range_scale', 1.0)))" "$CFG" \
+  > "$MAP_DIR/range_scale.txt" 2>/dev/null && chmod a+rw "$MAP_DIR/range_scale.txt" 2>/dev/null || true
 # Quỹ đạo robot sau nối vòng (định dạng TUM: giờ x y z qx qy qz qw) = vị trí robot trong lúc vẽ bản đồ
 if [ -s "$POSES" ]; then
   cp "$POSES" "$MAP_DIR/optimized_trajectory.txt"
