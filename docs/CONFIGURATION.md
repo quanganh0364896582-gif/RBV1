@@ -20,6 +20,12 @@
   (mục `dinh_vi_nhe`).
 - Ngưỡng loại nối vòng khi vẽ bản đồ `RGBD/OptimizeMaxError` = `2.5` (đặt trong launch; định vị giữ `1`). Khi robot
   quay lại hành lang dài đã trôi 0,5–0,9 m, ngưỡng `2` loại hết các mối nối mới (dù đúng) nên hành lang bị vẽ 2 lần.
+- `rtabmap.GridGlobal/FootprintRadius: "0.3"` (m): ô vuông quanh mỗi chỗ robot đã đứng luôn được đánh dấu trống, nên
+  **vệt người đi theo sau robot bị xoá ngay lúc quét** (cả `/map` đang phát lẫn `map.pgm` lưu ra). Tham số có sẵn của
+  RTAB-Map (mặc định 0 = tắt). Bag 20/11 11:07: ô vật cản nằm trên đường robot đi giảm khoảng 1.530 → 262; tường xa
+  đường đi giữ 100 %, vật cản cách đường 0,3–0,8 m giữ 99,6 %; độ trượt và số nối vòng không đổi (vị trí, định vị không
+  dùng lưới 2D). `0.4` xoá sạch hơn (còn 28 ô) nhưng có thể gọt góc khung cửa robot đi sát dưới 0,6 m. Không xoá vệt
+  người đi lệch hẳn sang bên hoặc người khác đi lại.
 - `frames.publish_static_tf: true` vì robot không phát `/tf_static`. Nếu robot tự phát thì đặt `false`.
 - `rtabmap.Grid/MaxObstacleHeight` (1,5 m): vật cao hơn không lên bản đồ 2D.
 - `odom_ekf`: thông số robot_localization `ekf_node` phát `/odom` (tần số 25 Hz, cửa sổ xử lý trễ); tên khoá theo

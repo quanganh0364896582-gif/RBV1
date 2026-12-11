@@ -155,6 +155,8 @@ rtabmap:                      # tham số node rtabmap (tên theo RTAB-Map, giá
   GridGlobal/ProbMiss: "0.45"
   GridGlobal/MinSize: "100"       # m, khung bản đồ tối thiểu (tự nới khi robot ra ngoài)
   GridGlobal/MaxNodes: "0"
+  GridGlobal/FootprintRadius: "0.3"   # m: ô quanh chỗ robot đã đứng luôn là trống -> xoá vệt người đi theo ngay lúc quét;
+                                      # 0.4 xoá sạch hơn nhưng có thể gọt góc khung cửa sát đường đi; 0 = tắt
   Reg/Force3DoF: "true"           # sàn phẳng: chỉ x, y, góc quay
   RGBD/ProximityAngle: "180"      # nối vòng cả khi đi ngược chiều
   Icp/MaxCorrespondenceDistance: "2.0"   # nối vòng: cặp điểm xa nhất (dò 28/11 trên bag vòng kín 20/11 11:07)
