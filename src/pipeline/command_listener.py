@@ -105,9 +105,9 @@ STOP_WORDS = {'STOP'}       # mode dừng việc đang chạy
 LOC_WORDS = {'AUTO'}        # mode bật định vị theo original_poss
 NEW_POSE_DIST = 0.05        # AUTO lặp: toạ độ lệch hơn chừng này (m) ...
 NEW_POSE_YAW = 2.0          # ... hoặc góc lệch hơn chừng này (độ) → coi là người dùng bấm chỗ mới
-KIND_NAME = {'map': 'vẽ bản đồ', 'loc': 'định vị'}
+KIND_NAME = {'map': 'mapping', 'loc': 'localization'}
 NAME_WAIT = 0.5             # lệnh SLAM/AUTO chưa có tên: chờ thêm chừng này (s) phòng khi /map_name tới sau lệnh
-BUNDLED_ALIASES = ('vkist_floor2', 'ban_do_nd2', 'gui_robot_ban_do_nd2')   # tên bản đồ VKIST có sẵn trong gói
+BUNDLED_ALIASES = ('vkist_floor2',)   # tên bản đồ VKIST có sẵn trong gói
 MAPS_ROOT = os.path.join(launcher.OUTPUT_ROOT, 'maps')
 
 
@@ -167,7 +167,7 @@ def read_pgm(path):
         parts.append(b[i:j])
         i = j
     if parts[0] != b'P5':
-        raise RuntimeError('%s không phải PGM nhị phân (P5)' % path)
+        raise RuntimeError('%s is not a binary PGM (P5)' % path)
     w, h = int(parts[1]), int(parts[2])
     return np.frombuffer(b[i + 1:i + 1 + w * h], np.uint8).reshape(h, w)
 
@@ -201,15 +201,15 @@ class StringTopic:
                 from rosidl_runtime_py.utilities import get_message
                 cls = get_message(type_name)
             except (AttributeError, ModuleNotFoundError, ValueError) as e:
-                self.say('CHÚ Ý: không nạp được kiểu %s của %s (%s) → không dùng %s' % (type_name, self.topic, e,
-                                                                                       self.label))
+                self.say('NOTE: cannot load type %s of %s (%s) -> %s not used' % (type_name, self.topic, e,
+                                                                                  self.label))
                 self.topic = ''
                 return
             strs = [f for f, t in cls.get_fields_and_field_types().items() if t.startswith('string')]
             self.field = 'data' if 'data' in strs else (strs[0] if strs else None)
             if self.field is None:
-                self.say('CHÚ Ý: kiểu %s của %s không có trường chuỗi → không dùng %s' % (type_name, self.topic,
-                                                                                         self.label))
+                self.say('NOTE: type %s of %s has no string field -> %s not used' % (type_name, self.topic,
+                                                                                    self.label))
                 self.topic = ''
                 return
             self.cls, self.type_name = cls, type_name
@@ -219,7 +219,7 @@ class StringTopic:
                 self.ignore = (self.last, time.time() + 2.0)
         self.sub = self.node.create_subscription(self.cls, self.topic, self._on, qos)
         self.qos = (best_effort, latched)
-        self.say('ĐANG NGHE %s %s (kiểu %s, %s, %s)' % (self.label, self.topic, self.type_name,
+        self.say('LISTENING to %s %s (type %s, %s, %s)' % (self.label, self.topic, self.type_name,
                                                        'BEST_EFFORT' if best_effort else 'RELIABLE',
                                                        'TRANSIENT_LOCAL' if latched else 'VOLATILE'))
 
@@ -236,7 +236,7 @@ class MapPublisher:
     """Phát /map (nav_msgs/OccupancyGrid, khung map) từ map.yaml + map.pgm của 1 bản đồ đã lưu.
     Bật sau khi STOP lưu xong bản đồ (HMI có bản đồ để bấm "vị trí hiện tại") và suốt lúc AUTO; tắt khi SLAM mới bắt
     đầu (lúc đó RTAB-Map tự phát /map). RELIABLE + TRANSIENT_LOCAL, phát 1 lần rồi phát LẠI mỗi khi số bên nghe tăng
-    (rosbridge nghe /map trước khi có bên phát sẽ chọn kiểu VOLATILE, không nhận được bản giữ lại) và mỗi `every` giây
+    (rosbridge nghe /map trước khi có bên phát sẽ chọn kiểu VOLATILE, không nhận được bản giữ lại) và mỗi giây
     nếu every > 0. Ô: theo quy tắc map_server (trinary) p = (255 − v)/255; p > occupied_thresh → 100,
     p < free_thresh → 0, còn lại −1."""
 
@@ -275,7 +275,7 @@ class MapPublisher:
         y = os.path.join(map_dir or '', 'map.yaml')
         if not map_dir or not os.path.isfile(y):
             self.hide()
-            self.say('CHÚ Ý: %s không có map.yaml → không phát %s' % (map_dir, self.topic))
+            self.say('NOTE: %s has no map.yaml -> %s not published' % (map_dir, self.topic))
             return
         key = (y, os.path.getmtime(y), os.path.getmtime(os.path.join(map_dir, 'map.pgm')))
         if key != self.src:
@@ -283,7 +283,7 @@ class MapPublisher:
                 self.msg = self.load(y)
             except Exception as e:      # noqa: BLE001 – file hỏng: báo, không làm sập chương trình nghe lệnh
                 self.hide()
-                self.say('LỖI đọc bản đồ %s (%s) → không phát %s' % (y, e, self.topic))
+                self.say('ERROR reading map %s (%s) -> %s not published' % (y, e, self.topic))
                 return
             self.src = key
         if self.pub is None:
@@ -294,9 +294,9 @@ class MapPublisher:
         self.n_sub = 0           # bên nghe đã có sẵn cũng được tính là "mới" → phát lại sau 0,5 s / 2 s
         self.publish()
         info = self.msg.info
-        self.say('PHÁT %s (%s): %s – %d×%d ô %.2f m, origin (%.2f; %.2f); phát lại khi có bên nghe mới%s'
+        self.say('PUBLISHING %s (%s): %s – %d×%d cells %.2f m, origin (%.2f; %.2f); republished for new subscribers%s'
                  % (self.topic, why, map_dir, info.width, info.height, info.resolution, info.origin.position.x,
-                    info.origin.position.y, ' + mỗi %g s' % self.every if self.every > 0 else ''))
+                    info.origin.position.y, ' + every %g s' % self.every if self.every > 0 else ''))
 
     def publish(self):
         """Gửi bản tin (giờ = lúc gửi)."""
@@ -310,7 +310,7 @@ class MapPublisher:
             self.node.destroy_publisher(self.pub)
             self.pub = None
             if why:
-                self.say('NGỪNG phát %s (%s)' % (self.topic, why))
+                self.say('STOPPED publishing %s (%s)' % (self.topic, why))
 
     def tick(self):
         """Mỗi vòng: số bên nghe tăng → phát lại sau 0,5 s và 2 s (bên nghe VOLATILE vừa kết nối có thể chưa sẵn
@@ -347,8 +347,8 @@ class CommandListener:
         self.prev_msg_pose = None      # original_poss của bản tin AUTO trước (để biết người dùng bấm chỗ MỚI)
         self.common_args, self.map_root, self.loc_map = common_args, map_root, loc_map
         self.node = rclpy.create_node('command_listener')
-        self.name_in = StringTopic(self.node, name_topic, self.on_name, self.say, 'tên bản đồ mới (SLAM)')
-        self.sel_in = StringTopic(self.node, selected_topic, self.on_selected, self.say, 'bản đồ chọn để định vị')
+        self.name_in = StringTopic(self.node, name_topic, self.on_name, self.say, 'new map name (SLAM)')
+        self.sel_in = StringTopic(self.node, selected_topic, self.on_selected, self.say, 'map selected for localization')
         self.init_pub = self.node.create_publisher(PoseWithCovarianceStamped, '/initialpose', 10)
         self.sub = None
         self.last_mode = None        # mode SLAM/STOP/AUTO gần nhất đã nhận (để chỉ phản ứng khi đổi)
@@ -400,15 +400,17 @@ class CommandListener:
             from rosidl_runtime_py.utilities import get_message
             msg_cls = get_message(type_name)
         except (AttributeError, ModuleNotFoundError, ValueError) as e:
-            launcher.fail('không nạp được kiểu bản tin %s của %s (%s).\n   Hãy source workspace có gói tin này, vd:\n'
+            launcher.fail('cannot load message type %s of %s (%s).\n   Source the workspace that has this message '
+                          'package, e.g.:\n'
                           '   python3 run_on_command.py --source /home/vistar/projects/ROBOT_HMI/ros2_ws/install/setup.bash'
                           % (type_name, self.topic, e))
         if 'mode' not in msg_cls.get_fields_and_field_types():
-            launcher.fail('kiểu %s không có trường "mode"' % type_name)
+            launcher.fail('type %s has no "mode" field' % type_name)
         qos, best_effort = self.qos_for_publishers()
         self.sub = self.node.create_subscription(msg_cls, self.topic, self.on_command, qos)
-        self.say('ĐANG NGHE %s (kiểu %s, %s). Chờ mode: SLAM = vẽ bản đồ, STOP = dừng (+ lưu), '
-                 'AUTO = định vị theo original_poss.' % (self.topic, type_name, 'BEST_EFFORT' if best_effort else 'RELIABLE'))
+        self.say('LISTENING to %s (type %s, %s). Waiting for mode: SLAM = mapping, STOP = stop (+ save), '
+                 'AUTO = localization at original_poss.' % (self.topic, type_name,
+                                                           'BEST_EFFORT' if best_effort else 'RELIABLE'))
         return True
 
     # ---------------------------------------------------------- /map_name (tên SLAM) + /selected_map (chọn để định vị)
@@ -416,15 +418,15 @@ class CommandListener:
         """Bản tin /map_name: nhớ tên cho lệnh SLAM kế tiếp (hoặc lệnh SLAM vừa tới ≤ 0,5 s trước)."""
         name = clean_name(raw)
         if not name:
-            self.say('nhận tên bản đồ "%s" → rỗng sau khi lọc, bỏ qua' % raw)
+            self.say('received map name "%s" -> empty after cleaning, ignored' % raw)
             return
-        note = '' if name == raw else ' (đã lọc từ "%s")' % raw
+        note = '' if name == raw else ' (cleaned from "%s")' % raw
         if self.want == 'map' and self.want_name is None and time.time() - self.want_at < NAME_WAIT:
             self.want_name = name
-            self.say('nhận tên bản đồ "%s"%s ngay sau lệnh → dùng cho lượt vẽ bản đồ này' % (name, note))
+            self.say('received map name "%s"%s right after the command -> used for this mapping run' % (name, note))
         else:
             self.pending_name = name
-            self.say('nhận tên bản đồ "%s"%s → dùng cho lệnh SLAM kế tiếp' % (name, note))
+            self.say('received map name "%s"%s -> used for the next SLAM command' % (name, note))
 
     def resolve_map(self, sel, path=None):
         """Bản đồ chọn → (giá trị --map, thư mục bản đồ); không có rtabmap.db → (None, thư mục đã tìm)."""
@@ -446,31 +448,31 @@ class CommandListener:
         else:
             name = clean_name(text)
         if not name:
-            self.say('nhận bản đồ chọn "%s" → rỗng sau khi lọc, bỏ qua' % raw)
+            self.say('received selected map "%s" -> empty after cleaning, ignored' % raw)
             return
         if name == self.selected and path == self.selected_path:
             return          # HMI phát lặp lại cùng lựa chọn
         self.selected, self.selected_path, self.selected_at = name, path, time.time()
         map_arg, map_dir = self.resolve_map(name, path)
         if map_arg is None:
-            self.say('LỖI: bản đồ chọn "%s" không có (%s chưa có rtabmap.db) → AUTO sẽ KHÔNG định vị cho tới khi '
-                     'chọn lại. Có sẵn: %s' % (raw, map_dir, ', '.join(self.known_maps()[:15])))
+            self.say('ERROR: selected map "%s" does not exist (%s has no rtabmap.db) -> AUTO will NOT localize until '
+                     'another map is selected. Available: %s' % (raw, map_dir, ', '.join(self.known_maps()[:15])))
             return
-        self.say('nhận bản đồ chọn để định vị "%s" → %s' % (raw, map_dir))
+        self.say('received map selected for localization "%s" -> %s' % (raw, map_dir))
         if self.loc_failed and self.last_mode in LOC_WORDS and self.want is None:
             self.loc_failed = False
             self.want, self.want_pose, self.want_at = 'loc', None, time.time()
-            self.say('lần AUTO trước bản đồ chọn không có → định vị bây giờ trên "%s" (chỗ xuất phát của bản đồ)'
+            self.say('the previous AUTO had no valid map -> localizing now on "%s" (start pose of the map)'
                      % name)
             return
         if self.kind == 'loc' and self.proc is not None and self.stop_sent_at is None:
             if os.path.abspath(map_dir) != os.path.abspath(self.loc_map_now or ''):
                 self.want, self.want_pose, self.want_switch = 'loc', None, True
-                self.say('đang định vị trên bản đồ khác → định vị LẠI trên "%s" ở chỗ xuất phát của bản đồ đó '
-                         '(robot ở chỗ khác thì bấm lại "vị trí hiện tại")' % name)
+                self.say('localizing on another map -> RESTARTING localization on "%s" at its start pose '
+                         '(if the robot is elsewhere, click "current position" again)' % name)
             return
         if self.proc is None and self.want is None:
-            self.maps.show(map_dir, 'bản đồ đã chọn')   # HMI có bản đồ để bấm "vị trí hiện tại"
+            self.maps.show(map_dir, 'selected map')   # HMI có bản đồ để bấm "vị trí hiện tại"
 
     @staticmethod
     def map_dir_of(name):
@@ -497,11 +499,11 @@ class CommandListener:
         n = math.sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w)
         yaw = 0.0 if n < 1e-6 else math.degrees(math.atan2(2 * (q.w * q.z + q.x * q.y),
                                                            1 - 2 * (q.y * q.y + q.z * q.z)))
-        frame = ps.header.frame_id or '(trống)'
-        text = 'x=%.3f y=%.3f góc=%.1f° (khung %s%s)' % (p.x, p.y, yaw, frame,
-                                                       ', quaternion = 0 → góc 0' if n < 1e-6 else '')
+        frame = ps.header.frame_id or '(empty)'
+        text = 'x=%.3f y=%.3f yaw=%.1f° (frame %s%s)' % (p.x, p.y, yaw, frame,
+                                                       ', quaternion = 0 -> yaw 0' if n < 1e-6 else '')
         if ps.header.frame_id not in ('', 'map'):
-            text += ' – CHÚ Ý: không phải khung map'
+            text += ' – NOTE: not the map frame'
         return (p.x, p.y, yaw, text)
 
     @staticmethod
@@ -525,7 +527,7 @@ class CommandListener:
                 self.last_pose, self.last_pose_at = pose, time.time()
         if mode not in START_WORDS | STOP_WORDS | LOC_WORDS:
             if mode != self.last_other:
-                self.say('nhận mode "%s" → không phải SLAM/STOP/AUTO, bỏ qua' % mode)
+                self.say('received mode "%s" -> not SLAM/STOP/AUTO, ignored' % mode)
                 self.last_other = mode
             return
         self.last_other = None
@@ -533,7 +535,7 @@ class CommandListener:
             if mode in LOC_WORDS and clicked:
                 if self.kind == 'loc' and self.proc is not None and self.stop_sent_at is None and not self.want_switch:
                     if self.pose_moved(pose, self.applied_pose):
-                        self.say('AUTO kèm toạ độ MỚI %s → gửi /initialpose' % pose[3])
+                        self.say('AUTO with a NEW pose %s -> sending /initialpose' % pose[3])
                         self.pending_init = pose
                 elif self.want == 'loc':
                     self.want_pose = pose   # chưa bật định vị: dùng toạ độ người dùng vừa bấm
@@ -544,10 +546,10 @@ class CommandListener:
         if mode in START_WORDS:
             self.want_name, self.pending_name = self.pending_name, None   # tên /map_name đã nhận trước lệnh (1 lần)
         if mode in START_WORDS:
-            self.say('nhận mode SLAM' + (' – tên bản đồ "%s"' % self.want_name if self.want_name else ''))
+            self.say('received mode SLAM' + (' – map name "%s"' % self.want_name if self.want_name else ''))
             self.want, self.want_stop = 'map', False
         elif mode in STOP_WORDS:
-            self.say('nhận mode STOP')
+            self.say('received mode STOP')
             self.want, self.want_stop = None, True
         else:
             # bản đồ được chọn SAU lần bấm toạ độ gần nhất → toạ độ đó thuộc bản đồ khác: dùng chỗ xuất phát của
@@ -555,15 +557,15 @@ class CommandListener:
             sel_newer = self.selected is not None and self.selected_at > self.last_pose_at
             use = None if sel_newer else (pose if pose is not None else self.last_pose)
             if sel_newer:
-                src = 'bản đồ vừa chọn, chưa bấm "vị trí hiện tại" trên nó → dùng chỗ xuất phát của bản đồ'
+                src = 'map just selected, "current position" not clicked on it yet -> using the start pose of the map'
             elif pose is not None:
-                src = 'toạ độ trong bản tin AUTO'
+                src = 'pose from the AUTO message'
             elif use is not None:
-                src = 'bản tin AUTO không có toạ độ → dùng toạ độ gần nhất đã nhận'
+                src = 'AUTO message has no pose -> using the last pose received'
             else:
-                src = 'CHÚ Ý: chưa nhận được toạ độ nào → dùng chỗ xuất phát của bản đồ (start_pose.txt)'
-            self.say('nhận mode AUTO%s – %s%s' % (' – bản đồ chọn "%s"' % self.selected if self.selected else '',
-                                                 src, (': ' + use[3]) if use else ''))
+                src = 'NOTE: no pose received yet -> using the start pose of the map (start_pose.txt)'
+            self.say('received mode AUTO%s – %s%s' % (' – selected map "%s"' % self.selected if self.selected else '',
+                                                     src, (': ' + use[3]) if use else ''))
             self.want, self.want_stop, self.want_pose = 'loc', False, use
 
     # ---------------------------------------------------------- bật / dừng
@@ -571,17 +573,17 @@ class CommandListener:
         """Đang có tiến trình chạy không (dọn biến khi nó đã thoát)."""
         if self.proc is not None and self.proc.poll() is not None:
             code = self.proc.returncode
-            self.say('lượt %s đã kết thúc (mã %s)%s' % (KIND_NAME[self.kind], code, '' if self.stop_sent_at else
-                                                        ' – TỰ DỪNG, không do lệnh: xem log phía trên'))
+            self.say('%s run finished (code %s)%s' % (KIND_NAME[self.kind], code, '' if self.stop_sent_at else
+                                                      ' – STOPPED BY ITSELF, not by a command: see the log above'))
             if self.kind == 'map':     # vừa lưu bản đồ → phát nó lên /map cho HMI chọn "vị trí hiện tại"
-                self.maps.show(self.last_map_dir, 'bản đồ vừa lưu')
+                self.maps.show(self.last_map_dir, 'map just saved')
             self.proc, self.kind, self.stop_sent_at = None, None, None
             self.applied_pose, self.pending_init, self.loc_map_now = None, None, None
         return self.proc is not None
 
     def launch(self, kind, cmd, env=None):
         """Chạy cmd trong nhóm tiến trình riêng (để gửi Ctrl+C cho cả nhóm khi STOP)."""
-        self.say('BẮT ĐẦU %s: %s' % (KIND_NAME[kind], ' '.join(shlex.quote(x) for x in cmd[1:])))
+        self.say('START %s: %s' % (KIND_NAME[kind], ' '.join(shlex.quote(x) for x in cmd[1:])))
         self.proc = subprocess.Popen(cmd, cwd=PKG_DIR, start_new_session=True, env=env,
                                      preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
         self.kind, self.stop_sent_at = kind, None
@@ -594,14 +596,15 @@ class CommandListener:
             if os.path.isdir(self.last_map_dir) and os.listdir(self.last_map_dir):
                 old = self.last_map_dir + '_old_' + stamp
                 os.rename(self.last_map_dir, old)
-                self.say('đã có bản đồ tên "%s" → đổi tên bản cũ thành %s (không xoá)' % (name, os.path.basename(old)))
+                self.say('a map named "%s" already exists -> old one renamed to %s (not deleted)'
+                         % (name, os.path.basename(old)))
         else:
             self.last_map_dir = self.map_root or os.path.join(MAPS_ROOT, stamp)
         if self.selected:
-            self.say('bỏ chọn bản đồ "%s" (/selected_map): AUTO sau lượt vẽ này dùng bản đồ vừa vẽ, trừ khi HMI chọn lại'
-                     % self.selected)
+            self.say('clearing selected map "%s" (/selected_map): AUTO after this mapping run uses the new map, '
+                     'unless the HMI selects again' % self.selected)
             self.selected, self.selected_path = None, None
-        self.maps.hide('bắt đầu vẽ bản đồ mới – RTAB-Map tự phát /map')   # tránh 2 bên phát (map_saver lưu nhầm)
+        self.maps.hide('new mapping run started – RTAB-Map publishes /map itself')   # tránh 2 bên phát (map_saver lưu nhầm)
         self.launch('map', [sys.executable, os.path.join(PKG_DIR, 'run_mapping.py'), '--output', self.last_map_dir]
                     + self.common_args)
 
@@ -610,23 +613,24 @@ class CommandListener:
         không chọn thì --map của lệnh / bản đồ vừa vẽ / mới nhất. Trả False (không bật) khi bản đồ chọn không có."""
         if self.selected:
             map_arg, map_dir = self.resolve_map(self.selected, self.selected_path)
-            src = 'bản đồ chọn từ %s' % self.sel_in.topic
+            src = 'map selected via %s' % self.sel_in.topic
             if map_arg is None:
-                self.say('LỖI: bản đồ chọn "%s" không có (%s chưa có rtabmap.db) → KHÔNG bật định vị, chờ HMI chọn '
-                         'lại. Có sẵn: %s' % (self.selected, map_dir, ', '.join(self.known_maps()[:15])))
+                self.say('ERROR: selected map "%s" does not exist (%s has no rtabmap.db) -> localization NOT started, '
+                         'waiting for the HMI to select again. Available: %s'
+                         % (self.selected, map_dir, ', '.join(self.known_maps()[:15])))
                 return False
         elif self.loc_map:
-            map_arg, src = self.loc_map, '--map của lệnh'
+            map_arg, src = self.loc_map, '--map option'
         elif self.last_map_dir and os.path.isfile(os.path.join(self.last_map_dir, 'rtabmap.db')):
-            map_arg, src = self.last_map_dir, 'bản đồ vừa vẽ'
+            map_arg, src = self.last_map_dir, 'map just built'
         else:
-            map_arg, src = None, 'chưa vẽ / chưa chọn bản đồ → bản đồ mới nhất trong %s' % MAPS_ROOT
+            map_arg, src = None, 'no map built / selected -> newest map in %s' % MAPS_ROOT
         cmd = [sys.executable, os.path.join(PKG_DIR, 'run_localization.py')] + self.common_args
         if map_arg:
             cmd += ['--map', map_arg]
         if pose is not None:
             cmd += ['--', '%.3f' % pose[0], '%.3f' % pose[1], '%.1f' % pose[2]]
-        self.say('bản đồ để định vị: %s [%s]' % (map_arg or '(mặc định)', src))
+        self.say('map for localization: %s [%s]' % (map_arg or '(default)', src))
         env = None
         # cùng bản đồ run_localization.py sẽ chọn (vkist_floor2 → bản đồ trong gói; không ghi → mới nhất / trong gói)
         bundled = launcher.BUNDLED_MAPS['vkist_floor2']
@@ -638,7 +642,7 @@ class CommandListener:
             map_dir = launcher.latest_map() or bundled
         self.loc_map_now = map_dir
         if self.maps.topic:
-            self.maps.show(map_dir, 'định vị')
+            self.maps.show(map_dir, 'localization')
             if self.maps.pub is not None:
                 env = dict(os.environ, VKIST_HIDE_RTABMAP_MAP='1')   # /map của RTAB-Map đổi sang tên ẩn (launch)
         self.launch('loc', cmd, env)
@@ -649,8 +653,8 @@ class CommandListener:
         """Gửi Ctrl+C (SIGINT) MỘT lần cho cả nhóm tiến trình đang chạy → vẽ bản đồ thì tự lưu rồi tắt."""
         if self.stop_sent_at is not None:
             return
-        self.say('DỪNG %s (%s) → %s' % (KIND_NAME[self.kind], why, 'đang lưu bản đồ và tắt, thường 10–20 giây...'
-                                         if self.kind == 'map' else 'đang tắt, thường vài giây...'))
+        self.say('STOP %s (%s) -> %s' % (KIND_NAME[self.kind], why, 'saving the map and shutting down, usually 10–20 s...'
+                                         if self.kind == 'map' else 'shutting down, usually a few seconds...'))
         try:
             os.killpg(self.proc.pid, signal.SIGINT)
         except ProcessLookupError:
@@ -668,7 +672,7 @@ class CommandListener:
         m.pose.pose.orientation.z = math.sin(math.radians(pose[2]) / 2)
         m.pose.pose.orientation.w = math.cos(math.radians(pose[2]) / 2)
         self.init_pub.publish(m)
-        self.say('đã gửi /initialpose: ' + pose[3])
+        self.say('sent /initialpose: ' + pose[3])
         return True
 
     def step(self):
@@ -679,7 +683,7 @@ class CommandListener:
             if busy:
                 self.stop_proc('mode STOP')
             else:
-                self.say('STOP nhưng không có gì đang chạy → bỏ qua')
+                self.say('STOP but nothing is running -> ignored')
         early = time.time() - self.want_at < NAME_WAIT
         if self.want == 'map' and self.want_name is None and self.name_in.sub is not None and early:
             pass   # chờ thêm chút phòng khi /map_name tới ngay sau lệnh SLAM
@@ -696,26 +700,27 @@ class CommandListener:
                     self.loc_failed = True   # bản đồ chọn không có: chờ HMI chọn lại (AUTO lặp không bật bản đồ khác)
             elif self.stop_sent_at is None:
                 if self.want == self.kind and not self.want_switch:
-                    self.say('đang %s rồi → bỏ qua' % KIND_NAME[self.kind])
+                    self.say('%s already running -> ignored' % KIND_NAME[self.kind])
                     self.want = None
                 else:
-                    self.stop_proc('đổi bản đồ định vị' if self.want_switch else 'chuyển sang ' + KIND_NAME[self.want])
+                    self.stop_proc('switching localization map' if self.want_switch else 'switching to ' + KIND_NAME[self.want])
             # đang lưu / đang tắt: giữ lệnh, làm khi tiến trình cũ thoát xong
         if self.pending_init is not None and busy and self.kind == 'loc' and self.stop_sent_at is None:
             if self.send_initialpose(self.pending_init):
                 self.applied_pose, self.pending_init = self.pending_init, None
         if self.stop_sent_at is not None and busy and time.time() - self.stop_sent_at > 300:
-            self.say('CHÚ Ý: đã 300 s sau lệnh dừng mà %s chưa tắt xong, vẫn đang chờ...' % KIND_NAME[self.kind])
+            self.say('NOTE: 300 s after the stop command %s has not finished shutting down, still waiting...'
+                     % KIND_NAME[self.kind])
             self.stop_sent_at = time.time()
 
     def spin(self):
         """Vòng chính: chờ /cmd_in có bên phát, nghe lệnh, cho tới khi Ctrl+C / SIGTERM."""
         t_wait = 0.0
-        self.say('Chờ topic %s có bên phát (ROS_DOMAIN_ID=%s)...' % (self.topic, os.environ.get('ROS_DOMAIN_ID', '0')))
+        self.say('Waiting for a publisher on %s (ROS_DOMAIN_ID=%s)...' % (self.topic, os.environ.get('ROS_DOMAIN_ID', '0')))
         while not self.quit:
             if not self.try_subscribe() and time.time() - t_wait > 15:
                 if t_wait:
-                    self.say('vẫn chưa thấy bên phát %s (bên điều khiển chưa chạy / khác ROS_DOMAIN_ID?)' % self.topic)
+                    self.say('still no publisher on %s (HMI not running / different ROS_DOMAIN_ID?)' % self.topic)
                 t_wait = time.time()
             self.name_in.poll()
             self.sel_in.poll()
@@ -723,48 +728,48 @@ class CommandListener:
             self.step()
             self.maps.tick()
         if self.running():
-            self.stop_proc('Ctrl+C chương trình nghe lệnh')
+            self.stop_proc('Ctrl+C on the command listener')
             while self.running():
                 time.sleep(0.5)
-        self.say('thoát chương trình nghe lệnh')
+        self.say('command listener exiting')
 
 
 def main():
     """Đọc tuỳ chọn, kiểm FAST-LIO2 1 lần (có thể tự cài), rồi nghe /cmd_in."""
     ap = argparse.ArgumentParser(
         prog='python3 run_on_command.py',
-        description='Nghe topic lệnh: mode SLAM → vẽ bản đồ, STOP → dừng (+ lưu bản đồ), AUTO → định vị theo '
-                    'original_poss. Mọi tuỳ chọn khác (vd --no-display, --rotate, --loop) được chuyển '
-                    'nguyên cho run_mapping.py và run_localization.py.')
-    ap.add_argument('--topic', default='/cmd_in', help='topic lệnh (mặc định /cmd_in)')
+        description='Listen to the command topic: mode SLAM -> mapping, STOP -> stop (+ save the map), AUTO -> '
+                    'localization at original_poss. All other options (e.g. --no-display, --rotate, --loop) are '
+                    'passed unchanged to run_mapping.py and run_localization.py.')
+    ap.add_argument('--topic', default='/cmd_in', help='command topic (default /cmd_in)')
     ap.add_argument('--type', dest='msg_type',
-                    help='kiểu bản tin, vd abc_msgs/msg/Command (mặc định: tự đọc từ đồ thị ROS)')
+                    help='message type, e.g. abc_msgs/msg/Command (default: read from the ROS graph)')
     ap.add_argument('--source', action='append', default=[],
-                    help='file setup.bash của workspace có gói tin của /cmd_in (ghi nhiều lần được)')
+                    help='setup.bash of the workspace with the /cmd_in message package (may be repeated)')
     ap.add_argument('--config', '--cfg', dest='config', default=launcher.DEFAULT_CONFIG,
-                    help='file cấu hình (chuyển cho run_mapping.py / run_localization.py)')
+                    help='configuration file (passed to run_mapping.py / run_localization.py)')
     ap.add_argument('--map-name-topic', default='/map_name',
-                    help='topic tên bản đồ MỚI (std_msgs/String) HMI phát trước lệnh SLAM; "" = không dùng')
+                    help='topic with the NEW map name (std_msgs/String) sent by the HMI before SLAM; "" = unused')
     ap.add_argument('--selected-map-topic', default='/selected_map',
-                    help='topic bản đồ chọn để ĐỊNH VỊ (std_msgs/String: tên thư mục trong %s, đường dẫn đầy đủ, '
-                         'hoặc vkist_floor2); "" = không dùng' % MAPS_ROOT)
+                    help='topic with the map selected for LOCALIZATION (std_msgs/String: folder name in %s, full '
+                         'path, or vkist_floor2); "" = unused' % MAPS_ROOT)
     ap.add_argument('--map-topic', default='/map',
-                    help='sau STOP (bản đồ vừa lưu) và khi AUTO: chương trình này phát bản đồ đã lưu lên topic này '
-                         '(OccupancyGrid, RELIABLE + TRANSIENT_LOCAL); "" = không phát')
+                    help='after STOP (map just saved) and during AUTO this program publishes the saved map on this '
+                         'topic (OccupancyGrid, RELIABLE + TRANSIENT_LOCAL); "" = do not publish')
     ap.add_argument('--map-every', type=float, default=0.0,
-                    help='phát lại /map mỗi chừng này giây (mặc định 0 = chỉ phát lại khi có bên nghe mới)')
-    ap.add_argument('--map', '--ban-do', dest='loc_map',
-                    help='bản đồ dùng khi AUTO (thư mục có rtabmap.db, hoặc vkist_floor2); mặc định = bản đồ vừa vẽ '
-                         'ở lượt SLAM trước, chưa có thì bản đồ mới nhất trong %s' % MAPS_ROOT)
+                    help='republish /map every N seconds (default 0 = only when a new subscriber appears)')
+    ap.add_argument('--map', dest='loc_map',
+                    help='map used for AUTO (folder with rtabmap.db, or vkist_floor2); default = map built in the '
+                         'previous SLAM run, otherwise the newest map in %s' % MAPS_ROOT)
     a, common_args = ap.parse_known_args()
     if '--bag' in common_args or any(x.startswith('--bag=') for x in common_args):
-        launcher.fail('chế độ nghe lệnh chỉ dùng với cảm biến thật (không --bag)')
-    common_args, map_root = strip_option(common_args, ('--output', '--ra'))   # --output chỉ cho vẽ bản đồ
+        launcher.fail('command mode works with live sensors only (no --bag)')
+    common_args, map_root = strip_option(common_args, ('--output',))   # --output chỉ cho vẽ bản đồ
     if map_root:
         map_root = os.path.abspath(os.path.expanduser(map_root))
     cfg_path = os.path.abspath(os.path.expanduser(a.config))
     if not os.path.exists(cfg_path):
-        launcher.fail('không thấy file cấu hình ' + cfg_path)
+        launcher.fail('configuration file not found: ' + cfg_path)
     if cfg_path != os.path.abspath(launcher.DEFAULT_CONFIG):
         common_args = ['--config', cfg_path] + common_args
     loc_map = None

@@ -46,7 +46,7 @@ Mỗi terminal chạy TRÊN robot, không đặt `ROS_DOMAIN_ID` (HMI dùng mặ
   `AUTO` khi đang vẽ → lưu bản đồ rồi định vị trên nó; `SLAM` khi đang định vị → tắt định vị rồi vẽ bản đồ mới.
 - `AUTO` không kèm toạ độ → dùng toạ độ gần nhất đã nhận; chưa có thì chỗ xuất phát của bản đồ (`start_pose.txt`).
   Vừa chọn bản đồ mới mà chưa bấm "vị trí hiện tại" trên nó → chỗ xuất phát của bản đồ đó (không dùng toạ độ cũ của bản đồ khác).
-- Chọn bản đồ không có → `/map` giữ nguyên, log báo LỖI kèm danh sách có sẵn; `AUTO` KHÔNG bật tới khi chọn lại; chọn đúng là tự định vị.
+- Chọn bản đồ không có → `/map` giữ nguyên, log báo `ERROR` kèm danh sách có sẵn; `AUTO` KHÔNG bật tới khi chọn lại; chọn đúng là tự định vị.
 - `SLAM` mới xoá lựa chọn `/selected_map` (AUTO sau lượt vẽ dùng bản đồ vừa vẽ, trừ khi HMI chọn lại).
 - Chọn bản đồ lúc đang VẼ → chỉ nhớ, `/map` vẫn là bản đồ đang vẽ.
 - `/map` do RBV1 phát: `nav_msgs/OccupancyGrid`, khung `map`, RELIABLE + TRANSIENT_LOCAL, phát lại mỗi khi có bên nghe mới.

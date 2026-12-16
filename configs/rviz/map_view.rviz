@@ -4,11 +4,11 @@ Panels:
     Name: Displays
     Property Tree Widget:
       Expanded:
-        - /Luoi 1m1
-        - /Ban do 2D (/map)1
-        - /Do thi + quy dao (/_vkist/rtabmap/mapGraph)1
+        - /Grid 1m1
+        - /2D map (/map)1
+        - /Graph + trajectory (/_vkist/rtabmap/mapGraph)1
         - /TF (robot)1
-        - /Vi tri robot (/odom)1
+        - /Robot pose (/odom)1
       Splitter Ratio: 0.5
     Tree Height: 664
 Visualization Manager:
@@ -22,7 +22,7 @@ Visualization Manager:
       Line Style:
         Line Width: 0.029999999329447746
         Value: Lines
-      Name: Luoi 1m
+      Name: Grid 1m
       Normal Cell Count: 0
       Offset:
         X: 0
@@ -39,7 +39,7 @@ Visualization Manager:
       Color Scheme: map
       Draw Behind: true
       Enabled: true
-      Name: Ban do 2D (/map)
+      Name: 2D map (/map)
       Topic:
         Depth: 5
         Durability Policy: Transient Local
@@ -62,7 +62,7 @@ Visualization Manager:
       Landmark: 0; 128; 0
       Local loop closure: 255; 255; 0
       Merged neighbor: 255; 170; 0
-      Name: Do thi + quy dao (/_vkist/rtabmap/mapGraph)
+      Name: Graph + trajectory (/_vkist/rtabmap/mapGraph)
       Neighbor: 0; 0; 255
       Topic:
         Depth: 5
@@ -84,7 +84,7 @@ Visualization Manager:
         Value: false
       Enabled: true
       Keep: 1
-      Name: Vi tri robot (/odom)
+      Name: Robot pose (/odom)
       Position Tolerance: 0.05
       Shape:
         Alpha: 1

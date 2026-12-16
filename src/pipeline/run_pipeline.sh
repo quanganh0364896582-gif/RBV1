@@ -21,7 +21,7 @@
 #     BAG_RATE     tốc độ phát bag (vd 0.5);  BAG_TOPICS  chỉ phát các topic này
 #     AUTO_STATIC_TF  (khi BAG) 1 = tự phát vị trí lắp cảm biến từ cấu hình, bỏ /tf_static + /tf của bag;
 #                  0 = dùng /tf_static trong bag; auto (mặc định) = 1 với cấu hình có mục lidar1
-#     LOOP=bat|tat ghi đè loop_closure.che_do
+#     LOOP=on|off  ghi đè loop_closure.enabled
 #     VIEWER=none|window|rviz   VIEW_ROTATE=<độ>   VIEW_FULLSCREEN=true   SHOW_TRAJECTORY=0
 #     PIN_CORES=0  không ghim nhân;  FAST_CORES="0-11"  chỉ định tay các nhân được dùng
 #     LOCALIZATION_HINT  lệnh định vị in ra sau khi vẽ xong
@@ -31,21 +31,21 @@ set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 PKG=$(cd "$HERE/../.." && pwd)   # thư mục RBV1/
 MODE=$1
-CFG=${CONFIG:?"thiếu biến CONFIG (file cấu hình) – hãy chạy bằng run_mapping.py / run_localization.py"}
-MAP_DIR=${MAP_DIR:?"thiếu biến MAP_DIR (thư mục bản đồ)"}
+CFG=${CONFIG:?"CONFIG (configuration file) is not set – run via run_mapping.py / run_localization.py"}
+MAP_DIR=${MAP_DIR:?"MAP_DIR (map folder) is not set"}
 
 if [ -z "$ROS_DISTRO" ]; then
   for f in /opt/ros/*/setup.bash; do source "$f"; break; done
 fi
 WS=${VKIST_WS:-$HOME/vkist_ws}
 [ -f "$WS/install/setup.bash" ] && source "$WS/install/setup.bash"
-command -v ros2 > /dev/null || { echo "LỖI: chưa cài ROS 2 (không thấy lệnh ros2)"; exit 1; }
+command -v ros2 > /dev/null || { echo "ERROR: ROS 2 is not installed (ros2 command not found)"; exit 1; }
 
 case "$MODE" in
   mapping)      LOC=false ;;
   localization) LOC=true
-                [ -f "$MAP_DIR/rtabmap.db" ] || { echo "LỖI: chưa có bản đồ $MAP_DIR/rtabmap.db – hãy vẽ bản đồ trước"; exit 1; } ;;
-  *) echo "Cách dùng:  bash $0 mapping   |   bash $0 localization [X Y YAW_ĐỘ]"; exit 1 ;;
+                [ -f "$MAP_DIR/rtabmap.db" ] || { echo "ERROR: no map $MAP_DIR/rtabmap.db – build a map first"; exit 1; } ;;
+  *) echo "Usage:  bash $0 mapping   |   bash $0 localization [X Y YAW_DEG]"; exit 1 ;;
 esac
 mkdir -p "$MAP_DIR"
 LOG=${RUN_LOG:-/tmp/rbv1_$MODE.log}
@@ -72,7 +72,7 @@ if auto_tf == 'auto':
 note = lambda s: print('   [bag] ' + s, file=sys.stderr)
 if auto_tf == '1':
     c.setdefault('frames', {})['publish_static_tf'] = True
-    note('tự phát vị trí lắp cảm biến từ file cấu hình, bỏ /tf_static + /tf trong bag')
+    note('sensor mounting poses published from the configuration file; /tf_static + /tf of the bag ignored')
 yaml.safe_dump(c, open(cfg_out, 'w', encoding='utf-8'), allow_unicode=True, sort_keys=False)
 if auto_tf == '1':
     # chỉ phát topic cảm biến gói dùng (LiDAR trước, LiDAR sau nếu bật, IMU); bag có ảnh camera thì bỏ, đỡ tải máy
@@ -91,7 +91,7 @@ PY
   fi
 fi
 
-echo "== Bắt đầu: $MODE  (cấu hình: $CFG)${LOOP:+  nối vòng: $LOOP}"
+echo "== Start: $MODE  (config: $CFG)${LOOP:+  loop closure: $LOOP}"
 
 # ---- 2. Khởi động các node ROS 2 ----
 # setsid: tách nhóm tiến trình riêng, để Ctrl+C chỉ báo cho script này (lưu bản đồ trước rồi mới tắt RTAB-Map)
@@ -103,10 +103,10 @@ if [ "$MODE" = localization ]; then
   [ -f "$MAP_DIR/range_scale.txt" ] && read -r RSF RSR < "$MAP_DIR/range_scale.txt"
   RSF=${RSF:-1.0}; RSR=${RSR:-$RSF}
   RS_ARGS="range_scale_front:=$RSF range_scale_rear:=$RSR"
-  echo "   Hệ số cự ly theo bản đồ: LiDAR trước $RSF, sau $RSR"
+  echo "   Range scale from the map: front LiDAR $RSF, rear LiDAR $RSR"
 fi
 setsid ros2 launch "$PKG/launch/slam_localization.launch.py" config:="$CFG" localization:=$LOC \
-  database:="$MAP_DIR/rtabmap.db" ${LOOP:+che_do_loop:=$LOOP} $RS_ARGS > "$LOG" 2>&1 &
+  database:="$MAP_DIR/rtabmap.db" ${LOOP:+loop:=$LOOP} $RS_ARGS > "$LOG" 2>&1 &
 LPID=$!
 
 # ---- 3. Ghim nhân CPU nhanh ----
@@ -124,7 +124,7 @@ if r:
     if len(fast) < len(r) and len(fast) >= 2:
         print(','.join(map(str, fast)))" 2>/dev/null)
   if [ -n "$FAST_CORES" ]; then
-    echo "   Ghim FAST-LIO2 + RTAB-Map, tránh nhân chậm: CPU $FAST_CORES (--no-pin-cores để tắt)"
+    echo "   Pinning FAST-LIO2 + RTAB-Map to fast cores: CPU $FAST_CORES (--no-pin-cores to disable)"
     ( set +e; pinned=" "; for i in $(seq 120); do      # chờ 2 chương trình hiện ra rồi ghim mọi luồng
         for name in lib/fast_lio/fastlio_mapping lib/rtabmap_slam/rtabmap; do
           for pid in $(pgrep -f "$name"); do
@@ -139,49 +139,49 @@ if r:
 fi
 
 # Ctrl+C khi đang khởi động: tắt luôn cả nhóm node (không để RTAB-Map, FAST-LIO2 chạy mồ côi)
-trap 'echo; echo "   Dừng khi đang khởi động → tắt các node (chưa có bản đồ để lưu)"; kill -INT -- -$LPID 2>/dev/null; sleep 3; kill -KILL -- -$LPID 2>/dev/null; exit 130' INT
-printf "   Đang khởi động RTAB-Map + FAST-LIO2"
+trap 'echo; echo "   Stopped during start-up -> shutting down the nodes (no map to save yet)"; kill -INT -- -$LPID 2>/dev/null; sleep 3; kill -KILL -- -$LPID 2>/dev/null; exit 130' INT
+printf "   Starting RTAB-Map + FAST-LIO2"
 until ros2 service list 2>/dev/null | grep -q '^/rtabmap/publish_map$'; do
-  kill -0 $LPID 2>/dev/null || { echo; echo "LỖI: pipeline dừng đột ngột, xem $LOG"; exit 1; }
+  kill -0 $LPID 2>/dev/null || { echo; echo "ERROR: the pipeline stopped unexpectedly, see $LOG"; exit 1; }
   printf "."; sleep 1
 done
-echo " xong."
+echo " ready."
 STOP=""
 trap 'STOP=1' INT   # từ đây Ctrl+C = "dừng và lưu"
 
 # ---- 4. Màn hình xem bản đồ ----
 VPID=""
 if [ "${VIEWER:-none}" != none ] && [ -z "$DISPLAY" ] && [ -z "$WAYLAND_DISPLAY" ]; then
-  echo "   Máy không có màn hình (DISPLAY trống) → không mở cửa sổ bản đồ"
+  echo "   No screen on this machine (DISPLAY empty) -> map window not opened"
 elif [ "${VIEWER:-none}" = rviz ]; then
   if ! command -v rviz2 > /dev/null; then
-    echo "   Chưa có rviz2 (sudo apt install ros-$ROS_DISTRO-rviz2) → không mở RViz"
+    echo "   rviz2 not installed (sudo apt install ros-$ROS_DISTRO-rviz2) -> RViz not opened"
   else
     # chạy bag: đồng hồ /clock của bag (use_sim_time); cảm biến thật: đồng hồ máy
     setsid rviz2 -d "$PKG/configs/rviz/map_view.rviz" --ros-args -p use_sim_time:=$([ -n "$BAG" ] && echo true || echo false) \
       > /dev/null 2>&1 &
     VPID=$!
-    echo "   Đã mở RViz. Đóng cửa sổ không ảnh hưởng pipeline."
+    echo "   RViz opened. Closing it does not affect the pipeline."
   fi
 elif [ "${VIEWER:-none}" = window ]; then
   if ! python3 -c "import python_qt_binding.QtWidgets" 2> /dev/null && ! python3 -c "import PyQt5.QtWidgets" 2> /dev/null; then
-    echo "   Thiếu thư viện Qt cho Python (có sẵn trong ros-$ROS_DISTRO-desktop) → không mở cửa sổ bản đồ"
+    echo "   Qt for Python is missing (part of ros-$ROS_DISTRO-desktop) -> map window not opened"
   else
-    setsid python3 "$PKG/src/nodes/map_viewer.py" --ros-args -p xoay:=${VIEW_ROTATE:-0} \
-      -p toan_man_hinh:=${VIEW_FULLSCREEN:-false} -p quy_dao:=$([ "${SHOW_TRAJECTORY:-1}" = 0 ] && echo false || echo true) \
+    setsid python3 "$PKG/src/nodes/map_viewer.py" --ros-args -p rotation_deg:=${VIEW_ROTATE:-0} \
+      -p fullscreen:=${VIEW_FULLSCREEN:-false} -p show_trajectory:=$([ "${SHOW_TRAJECTORY:-1}" = 0 ] && echo false || echo true) \
       > /dev/null 2>&1 &
     VPID=$!
-    echo "   Đã mở cửa sổ bản đồ. Đóng cửa sổ không ảnh hưởng pipeline."
+    echo "   Map window opened. Closing it does not affect the pipeline."
   fi
 fi
 
 # ---- 5. Định vị: vị trí ban đầu ----
 if [ "$MODE" = localization ] && [ -z "$2" ]; then
   # không ghi X Y YAW → robot đặt ở đúng chỗ xuất phát lúc vẽ bản đồ (start_pose.txt; bản đồ gói cũ: vi_tri_xuat_phat.txt)
-  for f in "$MAP_DIR/start_pose.txt" "$MAP_DIR/vi_tri_xuat_phat.txt"; do
+  for f in "$MAP_DIR/start_pose.txt" "$MAP_DIR/vi_tri_xuat_phat.txt"; do   # vi_tri_xuat_phat.txt: tên file của gói cũ
     if [ -f "$f" ]; then
       set -- "$1" $(cat "$f")
-      echo "   Không ghi vị trí → dùng chỗ xuất phát lúc vẽ bản đồ ($f)"
+      echo "   No pose given -> using the start pose of the map ($f)"
       break
     fi
   done
@@ -191,18 +191,18 @@ if [ "$MODE" = localization ] && [ -n "$2" ]; then
   set -- "$@" $Q
   ros2 topic pub --once /initialpose geometry_msgs/msg/PoseWithCovarianceStamped \
     "{header: {frame_id: map}, pose: {pose: {position: {x: $2, y: $3, z: 0.0}, orientation: {z: $5, w: $6}}}}" > /dev/null
-  echo "   Đã đặt vị trí ban đầu: x=$2 m, y=$3 m, góc=$4°"
+  echo "   Initial pose set: x=$2 m, y=$3 m, yaw=$4°"
 fi
 
 # ---- Chạy: phát bag, hoặc chờ Ctrl+C khi chạy cảm biến thật ----
 if [ -n "$BAG" ]; then
-  echo "   Phát dữ liệu từ $BAG ..."
+  echo "   Playing data from $BAG ..."
   # "|| true": Ctrl+C làm bag play trả mã lỗi; với set -e script sẽ thoát ngang, bỏ node chạy mồ côi
   [ -z "$STOP" ] && { ros2 bag play "$BAG" --clock ${BAG_RATE:+--rate $BAG_RATE} ${BAG_TOPICS:+--topics $BAG_TOPICS} \
     < /dev/null > /dev/null 2>&1 || true; }
   [ -z "$STOP" ] && sleep 3
 else
-  echo "   ĐANG CHẠY. Cho robot di chuyển. Xong thì bấm Ctrl+C (1 lần, rồi chờ dòng XONG)."
+  echo "   RUNNING. Drive the robot. When finished press Ctrl+C (once, then wait for the DONE line)."
   set +e   # Ctrl+C làm lệnh sleep trả mã lỗi; không được để script thoát trước khi lưu bản đồ
   while [ -z "$STOP" ] && kill -0 $LPID 2>/dev/null; do sleep 1; done
   echo
@@ -210,11 +210,11 @@ fi
 set +e
 trap '' INT   # từ đây bỏ qua Ctrl+C thêm, để lưu bản đồ và tắt cho trọn vẹn
 
-[ -n "$STOP" ] && echo "   Đã nhận Ctrl+C. ĐỪNG bấm thêm: đang lưu và tắt (thường 10–20 giây)..."
+[ -n "$STOP" ] && echo "   Ctrl+C received. Do NOT press again: saving and shutting down (usually 10–20 s)..."
 
 # ---- 6a. Vẽ bản đồ: lưu bản đồ 2D ----
 if [ "$MODE" = mapping ]; then
-  echo "   Đang lưu bản đồ..."
+  echo "   Saving the map..."
   # RTAB-Map chỉ phát /map khi có chương trình đang nghe → bật map_saver chờ trước rồi nhờ RTAB-Map phát lại.
   # --free 0.196: ô chưa khám phá lưu thành điểm ảnh 205; với 0.25, Nav2 map_server sẽ coi ô chưa khám phá là trống.
   ( cd "$MAP_DIR" && ros2 run nav2_map_server map_saver_cli -t /map -f map --fmt pgm --occ 0.65 --free 0.196 \
@@ -223,13 +223,13 @@ if [ "$MODE" = mapping ]; then
   sleep 3
   if ! timeout 60 ros2 service call /rtabmap/publish_map rtabmap_msgs/srv/PublishMap \
       "{global_map: true, optimized: true, graph_only: false}" > /dev/null 2>&1; then
-    echo "   LỖI: RTAB-Map không trả lời sau 60 s (bị treo). Hãy chạy lại; nhật ký: $LOG"
+    echo "   ERROR: RTAB-Map did not answer within 60 s (hung). Run again; log: $LOG"
   fi
-  wait $MS && echo "   Đã lưu: $MAP_DIR/map.pgm, $MAP_DIR/map.yaml" || echo "   LỖI lưu bản đồ, xem $LOG"
+  wait $MS && echo "   Saved: $MAP_DIR/map.pgm, $MAP_DIR/map.yaml" || echo "   ERROR saving the map, see $LOG"
 fi
 
 # ---- 6b. Tắt các node ----
-echo "   Đang tắt RTAB-Map (lưu rtabmap.db)..."
+echo "   Shutting down RTAB-Map (saving rtabmap.db)..."
 # SIGINT cho CẢ NHÓM (như Ctrl+C): từng node tự tắt êm, RTAB-Map đóng database đúng cách.
 kill -INT -- -$LPID 2>/dev/null || true
 # Chờ RTAB-Map + FAST-LIO2 tự tắt (không chờ "ros2 launch": chạy nền nên bỏ qua SIGINT, không tự thoát)
@@ -238,7 +238,7 @@ for i in $(seq 60); do
   sleep 1
 done
 pgrep -g $LPID -f 'rtabmap_slam/rtabmap' > /dev/null 2>&1 && \
-  echo "   RTAB-Map không tự tắt sau 60 s → tắt cưỡng bức (rtabmap.db có thể thiếu phần cuối)"
+  echo "   RTAB-Map did not stop within 60 s -> killed (rtabmap.db may miss the last part)"
 kill -TERM -- -$LPID 2>/dev/null || true
 sleep 1
 kill -KILL -- -$LPID 2>/dev/null || true
@@ -247,7 +247,7 @@ wait $LPID 2>/dev/null || true
 
 if [ "$MODE" = localization ]; then
   N=$(grep -c "rtabmap (" "$LOG" || true)
-  echo "== XONG định vị. RTAB-Map đã cập nhật vị trí $N lần."
+  echo "== DONE localization. RTAB-Map updated the pose $N times."
   exit 0
 fi
 
@@ -257,24 +257,24 @@ chmod -R a+rwX "$MAP_DIR" 2>/dev/null || true
 TMPD=$(mktemp -d)
 rtabmap-export --poses --poses_format 10 --output_dir "$TMPD" --output start "$MAP_DIR/rtabmap.db" > /dev/null 2>&1
 POSES="$TMPD/start_poses.txt"
-XP=$(grep -v '^#' "$POSES" 2>/dev/null | head -1 | python3 -c "
+START_POSE=$(grep -v '^#' "$POSES" 2>/dev/null | head -1 | python3 -c "
 import sys, math
 v = sys.stdin.read().split()
 if len(v) >= 8:
     qx, qy, qz, qw = map(float, v[4:8])
     print('%.3f %.3f %.1f' % (float(v[1]), float(v[2]), math.degrees(math.atan2(2*(qw*qz+qx*qy), 1-2*(qy*qy+qz*qz)))))")
 # Robot chưa di chuyển → bản đồ chỉ có 1 nút, rtabmap-export báo "no odometry poses" → đọc nút đầu trong database
-[ -n "$XP" ] || XP=$(python3 -c "
+[ -n "$START_POSE" ] || START_POSE=$(python3 -c "
 import sqlite3, struct, sys, math
 r = sqlite3.connect('file:' + sys.argv[1] + '?mode=ro', uri=True).execute('SELECT pose FROM Node ORDER BY id LIMIT 1').fetchone()
 if r:
     m = struct.unpack('12f', r[0])
     print('%.3f %.3f %.1f' % (m[3], m[7], math.degrees(math.atan2(m[4], m[0]))))" "$MAP_DIR/rtabmap.db" 2>/dev/null)
-if [ -n "$XP" ]; then
-  echo "$XP" > "$MAP_DIR/start_pose.txt"
+if [ -n "$START_POSE" ]; then
+  echo "$START_POSE" > "$MAP_DIR/start_pose.txt"
   chmod a+rw "$MAP_DIR/start_pose.txt" 2>/dev/null || true
-  echo "   Chỗ xuất phát trên bản đồ (x y góc°): $XP  → start_pose.txt"
-  echo "   Lần sau đặt robot ĐÚNG chỗ này rồi chạy:  ${LOCALIZATION_HINT:-CONFIG=$CONFIG MAP_DIR=$MAP_DIR bash run_pipeline.sh localization}"
+  echo "   Start pose on the map (x y yaw°): $START_POSE  -> start_pose.txt"
+  echo "   Next time place the robot EXACTLY here, then run:  ${LOCALIZATION_HINT:-CONFIG=$CONFIG MAP_DIR=$MAP_DIR bash run_pipeline.sh localization}"
 fi
 # Hệ số hiệu chỉnh cự ly đã dùng khi vẽ → định vị trên bản đồ này dùng lại đúng hệ số đó
 python3 -c "
@@ -288,4 +288,4 @@ if [ -s "$POSES" ]; then
   chmod a+rw "$MAP_DIR/optimized_trajectory.txt" 2>/dev/null || true
 fi
 rm -rf "$TMPD"
-echo "== XONG. Bản đồ ở: $MAP_DIR"
+echo "== DONE. Map saved in: $MAP_DIR"

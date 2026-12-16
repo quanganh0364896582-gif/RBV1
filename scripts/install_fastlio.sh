@@ -10,36 +10,36 @@
 #    livox_ros_driver2     21445540f0d1  https://github.com/Livox-SDK/livox_ros_driver2 (MIT, chỉ cần kiểu tin nhắn)
 #    Livox-SDK2            c0796f04c143  https://github.com/Livox-SDK/Livox-SDK2      (MIT)
 #  4 chỗ sửa mã nguồn FAST-LIO: C++14 → C++17 (Jazzy cần), hàng đợi IMU 10 → 2000 (IMU HWT905 gửi dồn đợt),
-#  thêm tuỳ chọn ép mặt phẳng mapping.ep_mat_phang (patch_planar_constraint.py, mặc định tắt),
+#  thêm tuỳ chọn ép mặt phẳng mapping.ep_mat_phang (patch_planar_constraint.py, mặc định tắt; yaml: planar_constraint),
 #  bản NHẸ 22/10 (patch_lightweight.py): luồng phụ ikd-Tree thức dậy 1 ms thay vì 100 µs + tuỳ chọn publish.vkist_body_xyzi
 #  (đám điểm đã sửa méo chỉ x y z intensity cho RTAB-Map)
 # =====================================================================
 set -e
-GOI=$(cd "$(dirname "$0")" && pwd)/fastlio_patches   # thư mục chứa 2 bản vá Python
+PATCH_DIR=$(cd "$(dirname "$0")" && pwd)/fastlio_patches   # thư mục chứa 2 bản vá Python
 WS=${VKIST_WS:-$HOME/vkist_ws}
 SDK2=c0796f04c143; LIVOX_DRV=21445540f0d1; FASTLIO=a4743b095409
 SUDO=$([ "$(id -u)" = 0 ] && echo "" || echo sudo)
 # In tiêu đề một bước cài đặt
 step() { echo; echo "==== $* ===="; }
 # Báo lỗi, nhắc gửi chữ in ra cho nhóm SLAM, rồi dừng script
-fail()  { echo; echo "LỖI: $*"; echo "→ gửi toàn bộ chữ in ra màn hình cho nhóm SLAM"; exit 1; }
-trap 'fail "lệnh ở dòng $LINENO thất bại"' ERR
+fail()  { echo; echo "ERROR: $*"; echo "-> send all the text printed on screen to the SLAM team"; exit 1; }
+trap 'fail "command at line $LINENO failed"' ERR
 
-step "0/6 Kiểm tra ROS 2 Jazzy + công cụ build"
-[ -f /opt/ros/jazzy/setup.bash ] || fail "chưa có ROS 2 Jazzy (/opt/ros/jazzy)"
+step "0/6 Checking ROS 2 Jazzy + build tools"
+[ -f /opt/ros/jazzy/setup.bash ] || fail "ROS 2 Jazzy is not installed (/opt/ros/jazzy)"
 set +u; source /opt/ros/jazzy/setup.bash
-CAN="git cmake build-essential python3-colcon-common-extensions libpcl-dev libeigen3-dev ros-jazzy-pcl-conversions"
-THIEU=$(for p in $CAN; do dpkg -s "$p" > /dev/null 2>&1 || printf "%s " "$p"; done)
-if [ -n "$THIEU" ]; then
-  echo "Cài thêm: $THIEU"
-  $SUDO apt-get update && $SUDO apt-get install -y $THIEU
+REQUIRED_PKGS="git cmake build-essential python3-colcon-common-extensions libpcl-dev libeigen3-dev ros-jazzy-pcl-conversions"
+MISSING=$(for p in $REQUIRED_PKGS; do dpkg -s "$p" > /dev/null 2>&1 || printf "%s " "$p"; done)
+if [ -n "$MISSING" ]; then
+  echo "Installing: $MISSING"
+  $SUDO apt-get update && $SUDO apt-get install -y $MISSING
 else
-  echo "Đã đủ: $CAN"
+  echo "Already installed: $REQUIRED_PKGS"
 fi
 
-step "1/6 Livox-SDK2 (thư viện, cài vào /usr/local)"
+step "1/6 Livox-SDK2 (library, installed to /usr/local)"
 if ls /usr/local/lib/liblivox_lidar_sdk* > /dev/null 2>&1; then
-  echo "Đã có: $(ls /usr/local/lib/liblivox_lidar_sdk* | tr '\n' ' ') → bỏ qua"
+  echo "Already present: $(ls /usr/local/lib/liblivox_lidar_sdk* | tr '\n' ' ') -> skipped"
 else
   TMP=$(mktemp -d)
   git clone https://github.com/Livox-SDK/Livox-SDK2.git "$TMP/Livox-SDK2"
@@ -51,7 +51,7 @@ else
   rm -rf "$TMP"
 fi
 
-step "2/6 livox_ros_driver2 → $WS/src"
+step "2/6 livox_ros_driver2 -> $WS/src"
 mkdir -p "$WS/src" && cd "$WS/src"
 [ -d livox_ros_driver2 ] || git clone https://github.com/Livox-SDK/livox_ros_driver2.git
 cd livox_ros_driver2 && git checkout -q $LIVOX_DRV
@@ -59,37 +59,38 @@ cp -f package_ROS2.xml package.xml
 [ -d launch ] || cp -rf launch_ROS2/ launch/
 echo "OK: $(git log -1 --format='%h %s')"
 
-step "3/6 FAST-LIO2 (nhánh ROS2) → $WS/src/FAST_LIO"
+step "3/6 FAST-LIO2 (ROS2 branch) -> $WS/src/FAST_LIO"
 cd "$WS/src"
 [ -d FAST_LIO ] || git clone --recursive -b ROS2 https://github.com/hku-mars/FAST_LIO.git
 cd FAST_LIO && git checkout -q $FASTLIO && git submodule update --init --recursive
 echo "OK: $(git log -1 --format='%h %s')"
 
-step "4/6 Bốn chỗ sửa mã nguồn FAST-LIO"
+step "4/6 Four FAST-LIO source changes"
 sed -i -e 's/c++14/c++17/g' -e 's/c++0x/c++17/g' -e 's/CMAKE_CXX_STANDARD 14/CMAKE_CXX_STANDARD 17/g' CMakeLists.txt
-grep -q "17" CMakeLists.txt || fail "chưa đổi được chuẩn C++17 trong CMakeLists.txt"
+grep -q "17" CMakeLists.txt || fail "could not switch CMakeLists.txt to C++17"
 echo "a) C++17: OK"
 sed -i 's/create_subscription<sensor_msgs::msg::Imu>(imu_topic, 10, imu_cbk)/create_subscription<sensor_msgs::msg::Imu>(imu_topic, 2000, imu_cbk)/' src/laserMapping.cpp
-grep -q 'imu_topic, 2000, imu_cbk' src/laserMapping.cpp || fail "chưa sửa được hàng đợi IMU trong src/laserMapping.cpp"
-echo "b) hàng đợi IMU 2000: OK"
-[ -f "$GOI/patch_planar_constraint.py" ] || fail "thiếu patch_planar_constraint.py trong fastlio_patches/"
-python3 "$GOI/patch_planar_constraint.py" src/laserMapping.cpp
-grep -q VKIST_EP_MAT_PHANG src/laserMapping.cpp || fail "chưa thêm được tuỳ chọn ép mặt phẳng"
-echo "c) tuỳ chọn ép mặt phẳng (mapping.ep_mat_phang): OK"
-[ -f "$GOI/patch_lightweight.py" ] || fail "thiếu patch_lightweight.py trong fastlio_patches/"
-python3 "$GOI/patch_lightweight.py" .
+grep -q 'imu_topic, 2000, imu_cbk' src/laserMapping.cpp || fail "could not change the IMU queue in src/laserMapping.cpp"
+echo "b) IMU queue 2000: OK"
+[ -f "$PATCH_DIR/patch_planar_constraint.py" ] || fail "patch_planar_constraint.py missing in fastlio_patches/"
+python3 "$PATCH_DIR/patch_planar_constraint.py" src/laserMapping.cpp
+# VKIST_EP_MAT_PHANG / VKIST_NHE: dấu "đã vá" trong mã nguồn (giữ nguyên tên, xem 2 file vá)
+grep -q VKIST_EP_MAT_PHANG src/laserMapping.cpp || fail "could not add the planar-constraint option"
+echo "c) planar-constraint option (mapping.ep_mat_phang): OK"
+[ -f "$PATCH_DIR/patch_lightweight.py" ] || fail "patch_lightweight.py missing in fastlio_patches/"
+python3 "$PATCH_DIR/patch_lightweight.py" .
 grep -q VKIST_NHE src/laserMapping.cpp && grep -q VKIST_NHE include/ikd-Tree/ikd_Tree.cpp \
-  || fail "chưa vá nhẹ được (patch_lightweight.py)"
-echo "d) bản nhẹ 22/10 (ikd-Tree 1 ms + publish.vkist_body_xyzi): OK"
+  || fail "lightweight patch failed (patch_lightweight.py)"
+echo "d) lightweight patch (ikd-Tree 1 ms + publish.vkist_body_xyzi): OK"
 
-step "5/6 Build (vài phút)"
+step "5/6 Build (a few minutes)"
 cd "$WS"
 colcon build --cmake-args -DROS_EDITION=ROS2 -DDISTRO_ROS=jazzy -DCMAKE_BUILD_TYPE=Release
 
-step "6/6 Kiểm tra"
+step "6/6 Check"
 source "$WS/install/setup.bash"
-ros2 pkg prefix fast_lio > /dev/null || fail "build xong nhưng không thấy gói fast_lio"
+ros2 pkg prefix fast_lio > /dev/null || fail "build finished but package fast_lio not found"
 trap - ERR
-echo "XONG: fast_lio ở $(ros2 pkg prefix fast_lio)"
-echo "run_mapping.py / run_localization.py tự nạp $WS/install/setup.bash – không phải làm gì thêm."
-echo "Bước tiếp:  python3 run_mapping.py   hoặc   python3 run_localization.py"
+echo "DONE: fast_lio at $(ros2 pkg prefix fast_lio)"
+echo "run_mapping.py / run_localization.py source $WS/install/setup.bash automatically – nothing else to do."
+echo "Next:  python3 run_mapping.py   or   python3 run_localization.py"

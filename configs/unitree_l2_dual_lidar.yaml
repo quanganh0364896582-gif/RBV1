@@ -2,7 +2,7 @@
 #  CẤU HÌNH RBV1 – robot VKIST: 2 × LiDAR Unitree L2 (trước + sau) + IMU HWT905, ROS 2 Jazzy
 #  Pipeline: FAST-LIO2 (odometry LiDAR + IMU) → RTAB-Map (đồ thị keyframe, nối vòng LiDAR, lưới 2D) → /map + /odom
 #  Dùng chung cho VẼ BẢN ĐỒ (run_mapping.py) và ĐỊNH VỊ (run_localization.py).
-#  Mục "localization_lite" (tên khoá dinh_vi_nhe) ghi đè thêm khi định vị để chạy nhẹ hơn.
+#  Mục "localization_lite" ghi đè thêm khi định vị để chạy nhẹ hơn.
 #  Giá trị = cấu hình đã kiểm trên 3 bộ dữ liệu VKIST (newdata 13/10, newdata1 + newdata2 15/10) và trên robot 27/10.
 #  Các mục đánh dấu ◄ là chỗ cần xem lại khi robot đổi cảm biến / vị trí lắp.
 # =====================================================================
@@ -72,10 +72,10 @@ lidar:                        # thông số chung cho 2 LiDAR
 
 lio:                          # FAST-LIO2 [GitHub hku-mars/FAST_LIO nhánh ROS2, có vá – install_fastlio.sh tự build]
   enabled: true
-  mode: truc_tiep             # FAST-LIO là odometry duy nhất (không chạy icp_odometry của RTAB-Map)
-  hai_lidar: true             # ghép LiDAR sau vào LiDAR trước bằng src/nodes/dual_lidar_merger.py
-  may_diem_fastlio: true      # RTAB-Map dùng đám điểm FAST-LIO đã sửa méo (cần bản vá patch_lightweight.py)
-  omp_cho: passive            # luồng OpenMP của FAST-LIO ngủ khi chờ (bớt CPU)
+  mode: direct                # FAST-LIO là odometry duy nhất (không chạy icp_odometry của RTAB-Map)
+  dual_lidar: true            # ghép LiDAR sau vào LiDAR trước bằng src/nodes/dual_lidar_merger.py
+  use_fastlio_cloud: true     # RTAB-Map dùng đám điểm FAST-LIO đã sửa méo (cần bản vá patch_lightweight.py)
+  omp_wait_policy: passive    # luồng OpenMP của FAST-LIO ngủ khi chờ (bớt CPU)
   fastlio:                    # thông số FAST-LIO (điều chỉnh từ FAST_LIO/config/velodyne.yaml)
     feature_extract_enable: false
     point_filter_num: 1
@@ -102,7 +102,8 @@ lio:                          # FAST-LIO2 [GitHub hku-mars/FAST_LIO nhánh ROS2,
       fov_degree: 360.0
       det_range: 40.0
       extrinsic_est_en: false
-      ep_mat_phang: true      # ép chạy trên mặt phẳng (z = 0, roll = pitch = 0) – cần bản vá patch_planar_constraint.py
+      planar_constraint: true # ép chạy trên mặt phẳng (z = 0, roll = pitch = 0) – cần bản vá patch_planar_constraint.py
+                              #   (launch đổi sang tên tham số đã biên dịch trong FAST-LIO: mapping.ep_mat_phang)
     publish:
       path_en: false
       scan_publish_en: false
@@ -119,7 +120,7 @@ lio:                          # FAST-LIO2 [GitHub hku-mars/FAST_LIO nhánh ROS2,
     pitch: 0
     yaw: 1.5708
   odom_topic: /odom           # đầu ra cho planner (nav_msgs/Odometry), do robot_localization phát; '' = tắt
-  odom_tren_ban_do: true      # /odom ở khung map (đã cộng phần định vị của RTAB-Map)
+  odom_in_map_frame: true     # /odom ở khung map (đã cộng phần định vị của RTAB-Map)
 
 odom_ekf:                     # robot_localization ekf_node: FAST-LIO2 (x, y, yaw) + con quay IMU → /odom
   frequency: 25.0             # Hz phát /odom (đoán tới giờ hiện tại giữa 2 vị trí FAST-LIO2 ~12 Hz)
@@ -128,12 +129,12 @@ odom_ekf:                     # robot_localization ekf_node: FAST-LIO2 (x, y, ya
   smooth_lagged_data: true    # vị trí FAST-LIO2 tới trễ ~0,1 s so với IMU → cho xử lý lùi
   history_length: 1.0         # s
   print_diagnostics: false
-  # launch tự đặt: two_d_mode true, publish_tf false, world_frame = map (odom_tren_ban_do true) hoặc camera_init,
+  # launch tự đặt: two_d_mode true, publish_tf false, world_frame = map (lio.odom_in_map_frame true) hoặc camera_init,
   #   base_link_frame = frames.base, odom0 = vị trí FAST-LIO2 ở khung base_link, imu0 = topics.imu (vận tốc quay trục z).
   #   Khoá khác ghi ở đây (tên tham số ekf_node) sẽ ghi đè.
 
 loop_closure:                 # nối vòng của RTAB-Map
-  che_do: bat                 # bat = bật (nối chặt, loại nối sai); tat = tắt (lượt ngắn). Ghi đè: --loop on|off
+  enabled: true               # true = bật (nối chặt, loại nối sai); false = tắt (lượt ngắn). Ghi đè: --loop on|off
 
 rtabmap:                      # tham số node rtabmap (tên theo RTAB-Map, giá trị dạng chuỗi)
   RGBD/CreateOccupancyGrid: "true"
@@ -164,12 +165,12 @@ rtabmap:                      # tham số node rtabmap (tên theo RTAB-Map, giá
   Icp/CorrespondenceRatio: "0.05"      # nối vòng: tỉ lệ điểm khớp tối thiểu
   RGBD/OptimizeMaxErrorRepairRadius: "1"   # remove an old loop link rejected twice in a row (stops chained rejections)
   RGBD/ProximityPathMaxNeighbors: "5"   # nối vòng: ghép 5 lần quét lân cận khi tìm chỗ cũ (2026-12-05: cùng range_scale,
-                                        #   bag 11:07 4/4 lượt không trượt hành lang; định vị giữ 1, xem dinh_vi_nhe)
+                                        #   bag 11:07 4/4 lượt không trượt hành lang; định vị giữ 1, xem localization_lite)
   Icp/Iterations: "30"
   map_always_update: false        # định vị: /map phát 1 lần (TRANSIENT_LOCAL)
 
-dinh_vi_nhe:                  # localization_lite – CHỈ áp khi định vị (bản đồ không đổi)
-  bat: true
+localization_lite:            # CHỈ áp khi định vị (bản đồ không đổi)
+  enabled: true
   lio:
     fastlio:
       filter_size_surf: 0.2

@@ -10,7 +10,7 @@ Vẽ bản đồ 2D và định vị robot (2 LiDAR Unitree L2 + IMU HWT905) b�
 | **Theo lệnh HMI** (`/cmd_in`, `/map_name`, `/selected_map`) | `python3 run_on_command.py --source <workspace HMI>` | `SLAM` → vẽ, `STOP` → lưu, `AUTO` → định vị |
 
 Cả 3 lệnh phát `/map` và `/odom` cùng tên, cùng kiểu để planner / màn hình dùng chung.
-Dừng: bấm **Ctrl+C một lần** rồi chờ dòng `XONG` (khi vẽ, bản đồ tự lưu).
+Dừng: bấm **Ctrl+C một lần** rồi chờ dòng `DONE` (khi vẽ, bản đồ tự lưu).
 
 ## Cấu trúc
 

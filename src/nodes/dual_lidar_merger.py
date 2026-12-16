@@ -48,7 +48,7 @@ def stamp(m):
 def to_arr(m):
     """Gói PointCloud2 của L2 → mảng numpy (x y z intensity time ring); báo lỗi nếu khác định dạng L2."""
     if m.point_step != 22:
-        raise RuntimeError('point_step %d khác L2 (22)' % m.point_step)
+        raise RuntimeError('point_step %d differs from the Unitree L2 format (22)' % m.point_step)
     return np.frombuffer(bytes(m.data), DT, m.width * m.height)
 
 
@@ -65,10 +65,10 @@ class DualLidarMerger(Node):
         self.k_front = float(p('range_scale_front', 1.0))
         self.k_rear = float(p('range_scale_rear', 1.0))
         self.rear = deque(maxlen=10)
-        self.cho = deque()
+        self.pending_front = deque()   # gói LiDAR trước đang chờ ghép
         self.create_subscription(PointCloud2, p('rear_topic', '/lidar_rear/points'), self.cb_rear, 20)
         self.create_subscription(PointCloud2, p('front_topic', '/lidar_front/points'), self.cb_front, 20)
-        self.n = self.n_ghep = 0
+        self.n = self.n_merged = 0
 
     def cb_rear(self, m):
         """Nhận gói LiDAR sau: cất vào hàng đợi (10 gói gần nhất) rồi thử ghép."""
@@ -77,18 +77,18 @@ class DualLidarMerger(Node):
 
     def cb_front(self, m):
         """Nhận gói LiDAR trước: xếp hàng chờ ghép."""
-        self.cho.append(m)
+        self.pending_front.append(m)
         self.try_merge()
 
     def try_merge(self):
         """Ghép từng gói LiDAR trước với gói LiDAR sau gần giờ nhất (lệch ≤ max_dt); chưa có gói sau mới hơn thì chờ (tối đa 3 gói)."""
-        while self.cho:
-            f = self.cho[0]
+        while self.pending_front:
+            f = self.pending_front[0]
             tf = stamp(f)
             # chờ tới khi đã thấy gói LiDAR sau mới hơn gói trước này (hoặc đã dồn > 3 gói thì thôi chờ)
-            if not (self.rear and stamp(self.rear[-1]) >= tf) and len(self.cho) <= 3:
+            if not (self.rear and stamp(self.rear[-1]) >= tf) and len(self.pending_front) <= 3:
                 return
-            self.cho.popleft()
+            self.pending_front.popleft()
             r = min(self.rear, key=lambda m: abs(stamp(m) - tf), default=None)
             if r is not None and abs(stamp(r) - tf) > self.max_dt:
                 r = None
@@ -116,7 +116,7 @@ class DualLidarMerger(Node):
             if tr < tf:
                 out_stamp = r.header.stamp
             a = np.concatenate([a, b])
-            self.n_ghep += 1
+            self.n_merged += 1
         a = a[np.argsort(a['time'], kind='stable')]
         m = PointCloud2()
         m.header.stamp = out_stamp
@@ -129,7 +129,8 @@ class DualLidarMerger(Node):
         self.out.publish(m)
         self.n += 1
         if self.n % 600 == 1:
-            self.get_logger().info('Đã phát %d gói, %d gói có ghép LiDAR sau, %d điểm/gói' % (self.n, self.n_ghep, len(a)))
+            self.get_logger().info('Published %d clouds, %d merged with the rear LiDAR, %d points/cloud'
+                                   % (self.n, self.n_merged, len(a)))
 
 
 def main():

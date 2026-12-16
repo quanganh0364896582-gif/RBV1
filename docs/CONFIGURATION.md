@@ -17,7 +17,7 @@
 - `rtabmap.RGBD/ProximityPathMaxNeighbors: "5"` (vẽ bản đồ): khi tìm chỗ cũ, ghép 5 lần quét lân cận để ICP có thêm chi tiết
   (cửa, đầu tường), nên ít trượt dọc hành lang dài. Bag 20/11 11:07: 7/9 lượt không trượt (0,02–0,05 m), 2 lượt còn
   trượt 0,45–0,72 m; không có thì 2/4 lượt trượt 0,46–0,53 m. Chỉ có tác dụng khi `range_scale` đúng. Định vị giữ `1`
-  (mục `dinh_vi_nhe`).
+  (mục `localization_lite`).
 - Ngưỡng loại nối vòng khi vẽ bản đồ `RGBD/OptimizeMaxError` = `2.5` (đặt trong launch; định vị giữ `1`). Khi robot
   quay lại hành lang dài đã trôi 0,5–0,9 m, ngưỡng `2` loại hết các mối nối mới (dù đúng) nên hành lang bị vẽ 2 lần.
 - `rtabmap.GridGlobal/FootprintRadius: "0.3"` (m): ô vuông quanh mỗi chỗ robot đã đứng luôn được đánh dấu trống, nên
@@ -32,6 +32,24 @@
   tài liệu ekf_node, ghi thêm khoá nào thì ghi đè mặc định của launch.
 
 Muốn dùng cấu hình khác: chép file thành tên mới trong `configs/` rồi chạy với `--config configs/<tên>.yaml`.
+
+**Tên khoá đổi sang tiếng Anh (16/12/2026)** – file cấu hình tự sửa từ bản cũ phải đổi theo:
+
+| Khoá cũ | Khoá mới |
+|---|---|
+| `lio.mode: truc_tiep` | `lio.mode: direct` |
+| `lio.hai_lidar` | `lio.dual_lidar` |
+| `lio.may_diem_fastlio` | `lio.use_fastlio_cloud` |
+| `lio.omp_cho` | `lio.omp_wait_policy` |
+| `lio.odom_tren_ban_do` | `lio.odom_in_map_frame` |
+| `lio.fastlio.mapping.ep_mat_phang` | `lio.fastlio.mapping.planar_constraint` (launch tự đổi sang tên tham số đã biên dịch trong FAST-LIO) |
+| `loop_closure.che_do: bat` / `tat` | `loop_closure.enabled: true` / `false` |
+| `dinh_vi_nhe` (và `dinh_vi_nhe.bat`) | `localization_lite` (và `localization_lite.enabled`) |
+
+Tham số launch `che_do_loop:=bat|tat` → `loop:=on|off`. Tham số cửa sổ bản đồ: `xoay` → `rotation_deg`,
+`toan_man_hinh` → `fullscreen`, `quy_dao` → `show_trajectory`, `khung_hinh` → `frame_rate`. Bỏ các tuỳ chọn dòng lệnh
+tiếng Việt (`--ban-do`, `--ra`, `--khong-hien`, `--nhe`, `--xoay`, `--toan-man-hinh`): dùng `--map`, `--output`,
+`--no-display`, `--rotate`, `--fullscreen`.
 
 ## 2. Lưu ý vận hành
 

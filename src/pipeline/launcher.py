@@ -31,12 +31,16 @@ BUNDLED_ROTATION = {'vkist_floor2': -18.0}      # xoay hiển thị cho toà n�
 OUTPUT_ROOT = os.path.expanduser(os.environ.get('OUTPUT_DIR', '~/RBV1_output'))
 FASTLIO_WS = os.path.expanduser(os.environ.get('VKIST_WS', '~/vkist_ws'))
 BAG_DOMAIN_ID = '77'      # chạy bag: tách khỏi robot / máy khác cùng mạng
-START_POSE_FILES = ('start_pose.txt', 'vi_tri_xuat_phat.txt')   # tên mới / tên của bản đồ vẽ bằng gói cũ
+START_POSE_FILE = 'start_pose.txt'
+LEGACY_START_POSE_FILE = 'vi_tri_xuat_phat.txt'   # tên file do gói cũ goi_nhom_dien_tu ghi (đọc bản đồ cũ)
+START_POSE_FILES = (START_POSE_FILE, LEGACY_START_POSE_FILE)
+PLANAR_PATCH_MARK = b'ep_mat_phang'     # tên tham số đã biên dịch trong FAST-LIO (patch_planar_constraint.py)
+LIGHTWEIGHT_PATCH_MARK = b'vkist_body_xyzi'   # tên tham số đã biên dịch trong FAST-LIO (patch_lightweight.py)
 
 
 def fail(msg):
-    """In "LỖI: ..." rồi thoát mã 1."""
-    print('LỖI: ' + msg, flush=True)
+    """In "ERROR: ..." rồi thoát mã 1."""
+    print('ERROR: ' + msg, flush=True)
     sys.exit(1)
 
 
@@ -53,9 +57,9 @@ def find_bag(path):
     if os.path.isfile(p):
         if p.endswith(('.mcap', '.db3')):
             return os.path.dirname(p)
-        fail('%s không phải file bag (.mcap/.db3)' % p)
+        fail('%s is not a bag file (.mcap/.db3)' % p)
     if not os.path.isdir(p):
-        fail('không thấy %s' % p)
+        fail('%s not found' % p)
     if os.path.exists(os.path.join(p, 'metadata.yaml')):
         return p
     found, depth0 = [], p.rstrip(os.sep).count(os.sep)
@@ -66,11 +70,11 @@ def find_bag(path):
             found.append(d)
             ds[:] = []
     if len(found) == 1:
-        print('   Tìm thấy bag: ' + found[0])
+        print('   Found bag: ' + found[0])
         return found[0]
     if not found:
-        fail('trong %s không có bag ROS 2 (thư mục chứa metadata.yaml)' % p)
-    fail('trong %s có %d bag, hãy chỉ rõ 1 cái:\n   ' % (p, len(found)) + '\n   '.join(sorted(found)))
+        fail('no ROS 2 bag (folder with metadata.yaml) in %s' % p)
+    fail('%s contains %d bags, choose one:\n   ' % (p, len(found)) + '\n   '.join(sorted(found)))
 
 
 # ------------------------------------------------------------------ FAST-LIO2
@@ -89,16 +93,18 @@ def fastlio_installed():
 def fastlio_missing_patches(cfg, skip_lightweight=False):
     """Lý do (chuỗi) nếu file chạy fastlio_mapping thiếu bản vá mà cấu hình cần, không thì ''.
     Nhận ra bản vá bằng tên tham số có trong file chạy:
-      mapping.ep_mat_phang     ← scripts/fastlio_patches/patch_planar_constraint.py (thiếu: tham số bị bỏ qua → trôi độ cao)
-      publish.vkist_body_xyzi  ← scripts/fastlio_patches/patch_lightweight.py (thiếu: launch tự dùng cách cũ, nặng hơn)"""
+      mapping.ep_mat_phang     ← scripts/fastlio_patches/patch_planar_constraint.py (yaml: lio.fastlio.mapping.planar_constraint;
+                                 thiếu: tham số bị bỏ qua → trôi độ cao)
+      publish.vkist_body_xyzi  ← scripts/fastlio_patches/patch_lightweight.py (yaml: lio.use_fastlio_cloud;
+                                 thiếu: launch tự dùng cách cũ, nặng hơn)"""
     lio = cfg.get('lio') or {}
-    lio_lite = (cfg.get('dinh_vi_nhe') or {}).get('lio') or {}
+    lio_lite = (cfg.get('localization_lite') or {}).get('lio') or {}
     need = []
-    if str(((lio.get('fastlio') or {}).get('mapping') or {}).get('ep_mat_phang', False)).lower() == 'true':
-        need.append((b'ep_mat_phang', 'chưa có bản vá ép mặt phẳng'))
+    if str(((lio.get('fastlio') or {}).get('mapping') or {}).get('planar_constraint', False)).lower() == 'true':
+        need.append((PLANAR_PATCH_MARK, 'planar-constraint patch missing'))
     if not skip_lightweight and \
-            str(lio.get('may_diem_fastlio', lio_lite.get('may_diem_fastlio', False))).lower() == 'true':
-        need.append((b'vkist_body_xyzi', 'chưa có bản vá nhẹ'))
+            str(lio.get('use_fastlio_cloud', lio_lite.get('use_fastlio_cloud', False))).lower() == 'true':
+        need.append((LIGHTWEIGHT_PATCH_MARK, 'lightweight patch missing'))
     if not need:
         return ''
     for b in [os.path.join(FASTLIO_WS, 'install', 'fast_lio', 'lib', 'fast_lio', 'fastlio_mapping')] + \
@@ -114,13 +120,15 @@ def ensure_fastlio(cfg):
     """Thiếu FAST-LIO2 hoặc thiếu bản vá mà cấu hình cần → tự chạy install_fastlio.sh; cài hỏng thì dừng."""
     if not fastlio_enabled(cfg) or (fastlio_installed() and not fastlio_missing_patches(cfg)):
         return
-    reason = 'máy chưa có FAST-LIO2' if not fastlio_installed() else 'FAST-LIO2 là bản cũ, ' + fastlio_missing_patches(cfg)
-    print('== %s → TỰ CÀI bằng install_fastlio.sh (cần mạng + mật khẩu sudo, khoảng 3–10 phút)...' % reason, flush=True)
+    reason = 'FAST-LIO2 is not installed' if not fastlio_installed() else \
+        'FAST-LIO2 is an old build, ' + fastlio_missing_patches(cfg)
+    print('== %s -> INSTALLING with install_fastlio.sh (needs network + sudo password, about 3–10 min)...' % reason,
+          flush=True)
     subprocess.call(['bash', INSTALL_SCRIPT], cwd=PKG_DIR)
     if not fastlio_installed() or fastlio_missing_patches(cfg, skip_lightweight=True):
-        fail('cài FAST-LIO2 không thành công – xem thông báo phía trên')
+        fail('FAST-LIO2 installation failed – see the messages above')
     if fastlio_missing_patches(cfg):
-        print('== CHÚ Ý: chưa có bản vá nhẹ → vẫn chạy, nhưng nặng hơn.', flush=True)
+        print('== NOTE: lightweight patch missing -> still runs, but uses more CPU.', flush=True)
 
 
 def check_ros_packages():
@@ -129,7 +137,7 @@ def check_ros_packages():
             'nav2_map_server': 'ros-jazzy-nav2-map-server'}
     missing = [apt for pkg, apt in need.items() if not glob.glob('/opt/ros/*/share/%s' % pkg)]
     if missing:
-        fail('thiếu gói ROS 2 → sudo apt install ' + ' '.join(missing))
+        fail('missing ROS 2 packages -> sudo apt install ' + ' '.join(missing))
 
 
 # ------------------------------------------------------------------ driver cảm biến
@@ -163,7 +171,8 @@ def has_data(topic):
 def wait_for_driver(cfg):
     """Chờ tới khi mọi topic cảm biến cần thiết có DỮ LIỆU; báo mỗi 15 s; Ctrl+C để thoát."""
     need = sensor_topics(cfg)
-    print('== CHỜ DRIVER: %s  (ROS_DOMAIN_ID=%s)' % (' '.join(need), os.environ.get('ROS_DOMAIN_ID', '0')), flush=True)
+    print('== WAITING FOR DRIVER: %s  (ROS_DOMAIN_ID=%s)' % (' '.join(need), os.environ.get('ROS_DOMAIN_ID', '0')),
+          flush=True)
     t0, last = time.time(), -1e9
     try:
         while True:
@@ -171,14 +180,14 @@ def wait_for_driver(cfg):
             missing = [t for t in need if t not in have]
             silent = [] if missing else [t for t in need if not has_data(t)]
             if not missing and not silent:
-                print('   Đã nhận dữ liệu: ' + ' '.join(need), flush=True)
+                print('   Data received: ' + ' '.join(need), flush=True)
                 return
             if time.time() - last > 15:
                 if missing:
-                    print('   Chưa thấy topic %s → bật driver 2 LiDAR + IMU (cùng ROS_DOMAIN_ID). Đã chờ %.0f s, '
-                          'Ctrl+C để thoát...' % (' '.join(missing), time.time() - t0), flush=True)
+                    print('   Topic %s not found -> start the 2-LiDAR + IMU driver (same ROS_DOMAIN_ID). '
+                          'Waited %.0f s, Ctrl+C to quit...' % (' '.join(missing), time.time() - t0), flush=True)
                 else:
-                    print('   Topic %s CÓ TÊN nhưng KHÔNG có dữ liệu (driver chưa chạy / đã tắt). Đã chờ %.0f s...'
+                    print('   Topic %s EXISTS but carries NO data (driver not running / stopped). Waited %.0f s...'
                           % (' '.join(silent), time.time() - t0), flush=True)
                 last = time.time()
             time.sleep(2)
@@ -224,31 +233,31 @@ def run_pipeline(cmd, env):
 def build_parser(mode):
     """Tạo bộ đọc tuỳ chọn dòng lệnh cho run_mapping.py / run_localization.py."""
     prog = 'python3 run_mapping.py' if mode == 'mapping' else 'python3 run_localization.py'
-    desc = ('VẼ BẢN ĐỒ (SLAM) bằng FAST-LIO2 + RTAB-Map. Ctrl+C MỘT lần để dừng và lưu bản đồ.' if mode == 'mapping'
-            else 'ĐỊNH VỊ trên bản đồ đã vẽ (FAST-LIO2 + RTAB-Map + EKF). Phát /odom 25 Hz + /map. Ctrl+C MỘT lần để dừng.')
+    desc = ('MAPPING (SLAM) with FAST-LIO2 + RTAB-Map. Press Ctrl+C ONCE to stop and save the map.' if mode == 'mapping'
+            else 'LOCALIZATION on a saved map (FAST-LIO2 + RTAB-Map + EKF). Publishes /odom 25 Hz + /map. '
+                 'Press Ctrl+C ONCE to stop.')
     ap = argparse.ArgumentParser(prog=prog, description=desc)
     if mode == 'localization':
         ap.add_argument('start_pose', nargs='*', metavar='X Y YAW',
-                        help='vị trí robot lúc bật trên bản đồ (mét, mét, độ); bỏ trống = chỗ xuất phát của bản đồ')
-        ap.add_argument('--map', '--ban-do', dest='map',
-                        help='thư mục bản đồ (có rtabmap.db), hoặc vkist_floor2 = bản đồ có sẵn trong gói; '
-                             'bỏ trống = bản đồ mới nhất trong %s/maps' % OUTPUT_ROOT)
+                        help='robot pose on the map at start (m, m, deg); empty = start pose of the map')
+        ap.add_argument('--map', dest='map',
+                        help='map folder (with rtabmap.db), or vkist_floor2 = map bundled with the package; '
+                             'empty = newest map in %s/maps' % OUTPUT_ROOT)
     else:
-        ap.add_argument('--output', '--ra', dest='output',
-                        help='thư mục lưu bản đồ (mặc định %s/maps/<ngày_giờ>)' % OUTPUT_ROOT)
-    ap.add_argument('--bag', help='chạy data có sẵn (thư mục bag ROS 2 / file .mcap) thay cho cảm biến thật')
-    ap.add_argument('--rate', type=float, help='tốc độ phát bag, vd 0.5 (máy yếu)')
+        ap.add_argument('--output', dest='output',
+                        help='folder to save the map (default %s/maps/<date_time>)' % OUTPUT_ROOT)
+    ap.add_argument('--bag', help='run recorded data (ROS 2 bag folder / .mcap file) instead of live sensors')
+    ap.add_argument('--rate', type=float, help='bag playback rate, e.g. 0.5 (slow machine)')
     ap.add_argument('--config', '--cfg', dest='config', default=DEFAULT_CONFIG,
-                    help='file cấu hình (mặc định configs/unitree_l2_dual_lidar.yaml)')
-    ap.add_argument('--loop', choices=['on', 'off'], help='bật/tắt nối vòng (mặc định theo file cấu hình: on)')
-    ap.add_argument('--no-display', '--khong-hien', '--lite', '--nhe', dest='no_display', action='store_true',
-                    help='không mở cửa sổ bản đồ (nhẹ nhất; xem bản đồ từ laptop cùng mạng)')
-    ap.add_argument('--rviz', action='store_true', help='xem bằng RViz (configs/rviz/map_view.rviz) thay cho cửa sổ bản đồ')
-    ap.add_argument('--fullscreen', '--toan-man-hinh', dest='fullscreen', action='store_true',
-                    help='mở cửa sổ bản đồ toàn màn hình')
-    ap.add_argument('--rotate', '--xoay', dest='rotate', type=float, help='xoay bản đồ trên màn hình (độ)')
+                    help='configuration file (default configs/unitree_l2_dual_lidar.yaml)')
+    ap.add_argument('--loop', choices=['on', 'off'], help='loop closure on/off (default from the configuration: on)')
+    ap.add_argument('--no-display', '--lite', dest='no_display', action='store_true',
+                    help='do not open the map window (lightest; view the map from a laptop on the same network)')
+    ap.add_argument('--rviz', action='store_true', help='view with RViz (configs/rviz/map_view.rviz) instead of the map window')
+    ap.add_argument('--fullscreen', dest='fullscreen', action='store_true', help='open the map window fullscreen')
+    ap.add_argument('--rotate', dest='rotate', type=float, help='rotate the map on screen (degrees)')
     ap.add_argument('--no-pin-cores', dest='no_pin_cores', action='store_true',
-                    help='không ghim FAST-LIO2 + RTAB-Map vào các nhân CPU nhanh')
+                    help='do not pin FAST-LIO2 + RTAB-Map to the fast CPU cores')
     return ap
 
 
@@ -257,11 +266,11 @@ def main(mode):
     assert mode in ('mapping', 'localization')
     a = build_parser(mode).parse_args()
     if mode == 'localization' and len(a.start_pose) not in (0, 3):
-        fail('cần đủ 3 số X Y YAW, hoặc không ghi số nào')
+        fail('give all 3 numbers X Y YAW, or none')
 
     cfg_path = os.path.abspath(os.path.expanduser(a.config))
     if not os.path.exists(cfg_path):
-        fail('không thấy file cấu hình ' + cfg_path)
+        fail('configuration file not found: ' + cfg_path)
     cfg = load_yaml(cfg_path)
     check_ros_packages()
     ensure_fastlio(cfg)
@@ -270,19 +279,18 @@ def main(mode):
     rotate = a.rotate
     if mode == 'mapping':
         map_dir = os.path.abspath(os.path.expanduser(a.output or os.path.join(OUTPUT_ROOT, 'maps', stamp)))
-        source = 'mới'
+        source = 'new'
     else:
-        if a.map in BUNDLED_MAPS or a.map in ('ban_do_nd2', 'gui_robot_ban_do_nd2'):
-            key = a.map if a.map in BUNDLED_MAPS else 'vkist_floor2'
-            map_dir, source = BUNDLED_MAPS[key], 'bản đồ có sẵn trong gói (%s)' % key
+        if a.map in BUNDLED_MAPS:
+            map_dir, source = BUNDLED_MAPS[a.map], 'bundled with the package (%s)' % a.map
         elif a.map:
-            map_dir, source = os.path.abspath(os.path.expanduser(a.map)), 'chỉ định'
+            map_dir, source = os.path.abspath(os.path.expanduser(a.map)), 'given'
         else:
-            map_dir, source = latest_map(), 'bản đồ MỚI NHẤT đã vẽ'
+            map_dir, source = latest_map(), 'NEWEST saved map'
             if map_dir is None:
-                map_dir, source = BUNDLED_MAPS['vkist_floor2'], 'chưa vẽ bản đồ nào → bản đồ có sẵn trong gói (vkist_floor2)'
+                map_dir, source = BUNDLED_MAPS['vkist_floor2'], 'no map saved yet -> bundled map (vkist_floor2)'
         if not os.path.isfile(os.path.join(map_dir, 'rtabmap.db')):
-            fail('không có %s/rtabmap.db' % map_dir)
+            fail('%s/rtabmap.db not found' % map_dir)
         for key, d in BUNDLED_MAPS.items():
             if rotate is None and os.path.isdir(d) and os.path.samefile(map_dir, d):
                 rotate = BUNDLED_ROTATION.get(key)
@@ -301,7 +309,7 @@ def main(mode):
     if a.fullscreen:
         env['VIEW_FULLSCREEN'] = 'true'
     if a.loop:
-        env['LOOP'] = {'on': 'bat', 'off': 'tat'}[a.loop]
+        env['LOOP'] = a.loop
     if a.no_pin_cores:
         env['PIN_CORES'] = '0'
     if mode == 'mapping':
@@ -309,26 +317,27 @@ def main(mode):
                (' --bag ' + a.bag if a.bag else '') + (' --config ' + a.config if cfg_path != DEFAULT_CONFIG else '')
         env['LOCALIZATION_HINT'] = hint
 
-    print('== RBV1 %s' % ('VẼ BẢN ĐỒ' if mode == 'mapping' else 'ĐỊNH VỊ'))
-    print('   bản đồ   : %s  [%s]' % (map_dir, source))
-    print('   cấu hình : %s' % cfg_path)
-    print('   dữ liệu  : %s' % (bag or 'CẢM BIẾN THẬT trên robot'))
-    print('   ROS_DOMAIN_ID=%s   màn hình: %s' % (env.get('ROS_DOMAIN_ID', '(mặc định 0)'),
-          {'none': 'tắt' + ('' if has_screen else ' (máy không có màn hình)'), 'rviz': 'RViz',
-           'window': 'cửa sổ bản đồ'}[env['VIEWER']]), flush=True)
+    print('== RBV1 %s' % ('MAPPING' if mode == 'mapping' else 'LOCALIZATION'))
+    print('   map      : %s  [%s]' % (map_dir, source))
+    print('   config   : %s' % cfg_path)
+    print('   data     : %s' % (bag or 'LIVE SENSORS on the robot'))
+    print('   ROS_DOMAIN_ID=%s   display: %s' % (env.get('ROS_DOMAIN_ID', '(default 0)'),
+          {'none': 'off' + ('' if has_screen else ' (no screen on this machine)'), 'rviz': 'RViz',
+           'window': 'map window'}[env['VIEWER']]), flush=True)
     if env['VIEWER'] == 'none':
-        print('   Xem bản đồ từ máy khác cùng mạng + cùng ROS_DOMAIN_ID:  python3 src/nodes/map_viewer.py --ros-args '
-              '-p xoay:=%g' % (rotate or 0.0))
+        print('   View the map from another machine (same network + ROS_DOMAIN_ID):  '
+              'python3 src/nodes/map_viewer.py --ros-args -p rotation_deg:=%g' % (rotate or 0.0))
     if mode == 'localization' and not a.start_pose:
         pose = read_start_pose(map_dir)
         if pose:
-            print('   Đặt robot ĐÚNG chỗ + hướng xuất phát của bản đồ (x y góc: %s)' % pose)
+            print('   Place the robot EXACTLY at the start position + heading of the map (x y yaw: %s)' % pose)
     if not bag:
-        print('   Dừng: bấm Ctrl+C MỘT lần rồi chờ dòng XONG' + (' (bản đồ tự lưu)' if mode == 'mapping' else ''))
+        print('   Stop: press Ctrl+C ONCE, then wait for the DONE line' +
+              (' (the map is saved automatically)' if mode == 'mapping' else ''))
         wait_for_driver(cfg)
 
     cmd = ['bash', PIPELINE_SCRIPT, mode] + (a.start_pose if mode == 'localization' else [])
     code = run_pipeline(cmd, env)
     if mode == 'mapping':
-        print('== [run_mapping] bản đồ: %s' % map_dir)
+        print('== [run_mapping] map: %s' % map_dir)
     return code

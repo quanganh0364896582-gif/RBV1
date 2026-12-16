@@ -1,6 +1,6 @@
 # Hướng dẫn chạy RBV1
 
-Mọi lệnh chạy trong thư mục gói (`cd RBV1`). Dừng: bấm **Ctrl+C một lần** rồi chờ dòng `XONG`.
+Mọi lệnh chạy trong thư mục gói (`cd RBV1`). Dừng: bấm **Ctrl+C một lần** rồi chờ dòng `DONE`.
 
 ## 1. Vẽ bản đồ
 
@@ -10,9 +10,9 @@ Mọi lệnh chạy trong thư mục gói (`cd RBV1`). Dừng: bấm **Ctrl+C m�
 python3 run_mapping.py
 ```
 
-1. Chờ dòng `ĐANG CHẠY`. Để robot đứng yên ~10 s đầu.
+1. Chờ dòng `RUNNING`. Để robot đứng yên ~10 s đầu.
 2. Lái robot đi chậm khắp khu vực; nên quay lại chỗ đã đi để RTAB-Map nối vòng.
-3. Xong bấm **Ctrl+C một lần**, chờ dòng `XONG` (10–30 s).
+3. Xong bấm **Ctrl+C một lần**, chờ dòng `DONE` (10–30 s).
 
 **Trên máy tính, từ dữ liệu có sẵn** (bag ROS 2):
 
@@ -43,7 +43,7 @@ python3 run_localization.py --map ~/RBV1_output/maps/20261105_101500   # bản �
 python3 run_localization.py 2.5 -1.0 90          # robot đặt ở chỗ khác: x (m) y (m) góc (độ) trên bản đồ
 ```
 
-- Chờ dòng `ĐANG CHẠY` (~10–40 s nạp bản đồ). Từ đó `/odom` và `/map` có, planner bắt đầu dùng được.
+- Chờ dòng `RUNNING` (~10–40 s nạp bản đồ). Từ đó `/odom` và `/map` có, planner bắt đầu dùng được.
 - Vị trí khai lệch khoảng ≤ 0,5 m / 10° thì tự sửa (đã thử: sau 1–20 s). Lệch nhiều hơn thì khai lại bằng `/initialpose`
   (RViz: nút "2D Pose Estimate") hoặc chạy lại với `X Y YAW`.
 - Định vị **không thay đổi** bản đồ (RTAB-Map chỉ ghi thêm vài thông tin phụ vào `rtabmap.db`, số keyframe và cạnh
@@ -90,4 +90,4 @@ ros2 topic echo /map --qos-durability transient_local --qos-reliability reliable
 ```
 
 Xem bản đồ từ laptop cùng mạng (cùng `ROS_DOMAIN_ID`, laptop có gói này):
-`python3 src/nodes/map_viewer.py --ros-args -p xoay:=-18.0` hoặc `rviz2 -d configs/rviz/map_view.rviz`.
+`python3 src/nodes/map_viewer.py --ros-args -p rotation_deg:=-18.0` hoặc `rviz2 -d configs/rviz/map_view.rviz`.
