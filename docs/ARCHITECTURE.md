@@ -58,6 +58,7 @@ run_on_command.py
 | `src/nodes/dual_lidar_merger.py` | ghép LiDAR sau vào khung LiDAR trước cho FAST-LIO2 | tự viết |
 | `src/nodes/fastlio_odom_relay.py` | đổi `/Odometry` FAST-LIO2 từ khung body (IMU) sang `base_link` cho EKF | tự viết |
 | `src/nodes/map_viewer.py` | cửa sổ xem bản đồ + robot trực tiếp (Qt) | tự viết |
+| `src/nodes/local_map_publisher.py` | `/local_map`: bản đồ cục bộ ô 1 cm quanh robot khi motion planning yêu cầu (căn vào kệ) | tự viết |
 | `scripts/install_fastlio.sh` | tải + vá + build FAST-LIO2 vào `~/vkist_ws` (1 lần; lệnh chạy tự gọi nếu thiếu) | tự viết |
 | `scripts/fastlio_patches/patch_planar_constraint.py` | vá FAST-LIO2: ép chạy trên mặt phẳng (z = 0, không nghiêng) | điều chỉnh GitHub |
 | `scripts/fastlio_patches/patch_lightweight.py` | vá FAST-LIO2: nhẹ hơn + đưa lần quét đã sửa méo cho RTAB-Map | điều chỉnh GitHub |
@@ -80,6 +81,8 @@ Phần mềm GitHub dùng (không sửa, trừ FAST-LIO2):
 | `/cmd_in`, `/map_name`, `/selected_map` | `robot_hmi_msgs/msg/CmdIn`, `std_msgs/String` ×2 | vào | chỉ khi dùng `run_on_command.py` ([HMI_COMMANDS.md](HMI_COMMANDS.md)) |
 | **`/odom`** | `nav_msgs/Odometry` | ra | **25 Hz** (robot_localization), `map → base_link`, có vận tốc; giờ trong gói = giờ phát |
 | **`/map`** | `nav_msgs/OccupancyGrid` | ra | RELIABLE + **TRANSIENT_LOCAL**; vẽ bản đồ: ~1 Hz, lớn dần; định vị: phát 1 lần (bên nghe vào sau vẫn nhận) |
+| `/local_map_release` | bản tin của motion planning (tự đọc kiểu), trường `local_map` (hoặc `data`) | vào | chỉ khi định vị: 1 = bật `/local_map`, 0 = tắt |
+| **`/local_map`** | `nav_msgs/OccupancyGrid` | ra | chỉ khi được bật: ô **1 cm**, 5 × 5 m, robot ở giữa, khung `map`, 12 Hz, RELIABLE + VOLATILE; 100 / 0 / −1 |
 | `/tf`, `/tf_static` | TF | ra | `map → camera_init → body → base_link`; vị trí lắp LiDAR/IMU |
 
 Topic phụ của RTAB-Map / FAST-LIO2 (rỗng) được đổi tên sang `/_vkist/...` để ẩn khỏi `ros2 topic list`

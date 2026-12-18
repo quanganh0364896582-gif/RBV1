@@ -182,6 +182,22 @@ localization_lite:            # CHỈ áp khi định vị (bản đồ không �
     Icp/Iterations: "15"
     RGBD/ProximityPathMaxNeighbors: "1"   # định vị: như trước (đã thử nhiều trên robot)
 
+local_map:                    # (2026-12-18) bản đồ cục bộ ô 1 cm quanh robot khi căn (lùi) vào kệ – CHỈ khi ĐỊNH VỊ
+  enabled: true               #   motion planning gửi /local_map_release: local_map = 1 → phát /local_map, 0 → tắt
+  release_topic: /local_map_release
+  release_field: local_map    #   trường đọc trong bản tin (không có thì data, rồi trường số/bool đầu tiên)
+  out_topic: /local_map       #   nav_msgs/OccupancyGrid, khung map, RELIABLE + VOLATILE; 100 vật cản / 0 trống / -1 chưa biết
+  resolution: 0.01            #   m/ô
+  size: 5.0                   #   m, cạnh hình vuông (500×500 ô ≈ 250 KB/gói)
+  center_offset: 0.0          #   m dọc hướng robot, âm = tâm lưới ở PHÍA SAU robot (0 = robot ở giữa, mỗi phía 2,5 m)
+  z_min: -0.05                #   dải cao lấy điểm, so với base_link (base_link cao 0,10 m trên sàn) – như bản đồ 2D
+  z_max: 1.5
+  keep_time: 1.0              #   s, gom các lần quét gần nhất (đám điểm FAST-LIO2 đang quét, ~12 lần/giây)
+  rate: 12.0                  #   lần phát / giây (= nhịp đám điểm FAST-LIO2; đo 18/12: ~35 % một nhân khi đang phát)
+  min_hits: 1                 #   số điểm tối thiểu trong 1 ô để tính là vật cản
+  source: ""                  #   setup.bash của workspace chứa kiểu bản tin /local_map_release (chỉ cần khi chạy tay;
+                              #   run_on_command.py --source … đã nạp sẵn)
+
 map_saver:
   free_thresh: 0.196
   occupied_thresh: 0.65

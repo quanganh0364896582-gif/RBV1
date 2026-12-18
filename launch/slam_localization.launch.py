@@ -20,6 +20,7 @@
 # =====================================================================
 import math
 import os
+import shlex
 
 import yaml
 from ament_index_python.packages import get_package_prefix
@@ -166,6 +167,35 @@ def _odometry_nodes(cfg, LIO, odom_topic, base, map_frame, imu_topic, use_sim_ti
                            ('diagnostics', HIDDEN_NS + 'odom_ekf/diagnostics'),
                            ('set_pose', HIDDEN_NS + 'odom_ekf/set_pose')])
     return [relay, ekf]
+
+
+def _local_map_nodes(cfg, LIO, enabled_mode, fastlio_cloud, cloud_topic, map_frame, base, use_sim_time, nodes_dir):
+    """local_map_publisher.py (bản đồ cục bộ ô 1 cm khi motion planning yêu cầu); [] nếu tắt / không đủ điều kiện."""
+    LM = cfg.get('local_map') or {}
+    if not enabled_mode or not _bool(LM.get('enabled', False)):
+        return []
+    if not fastlio_cloud:
+        print('[slam_localization] NOTE: local_map needs the FAST-LIO2 point cloud (lio.use_fastlio_cloud + '
+              'lightweight patch) -> /local_map disabled')
+        return []
+    params = {'release_topic': '/local_map_release', 'release_field': 'local_map', 'out_topic': '/local_map',
+              'resolution': 0.01, 'size': 5.0, 'center_offset': 0.0, 'z_min': -0.05, 'z_max': 1.5,
+              'keep_time': 1.0, 'rate': 12.0, 'min_hits': 1}
+    params.update({k: v for k, v in LM.items() if k not in ('enabled', 'source')})
+    params.update({'cloud_topic': cloud_topic, 'map_frame': map_frame,
+                   'odom_frame': LIO.get('odom_frame', 'camera_init'), 'base_frame': base})
+    args = ['python3', os.path.join(nodes_dir, 'local_map_publisher.py'), '--ros-args',
+            '-p', 'use_sim_time:=%s' % str(use_sim_time).lower()]
+    for k, v in params.items():
+        args += ['-p', '%s:=%s' % (k, str(v).lower() if isinstance(v, bool) else v)]
+    src = str(LM.get('source', '') or '').strip()
+    if src:   # workspace chứa kiểu bản tin /local_map_release (chạy tay, không qua run_on_command.py --source)
+        args = ['bash', '-c', 'source %s && exec %s' % (shlex.quote(os.path.expanduser(src)),
+                                                       ' '.join(shlex.quote(a) for a in args))]
+    print('[slam_localization] local map: %s -> %s (%.0f cm cells, %.1f m square, center %+.1f m along robot)'
+          % (params['release_topic'], params['out_topic'], float(params['resolution']) * 100,
+             float(params['size']), float(params['center_offset'])))
+    return [ExecuteProcess(cmd=args, output='screen')]
 
 
 def launch_setup(context: LaunchContext, *args, **kwargs):
@@ -548,6 +578,12 @@ def launch_setup(context: LaunchContext, *args, **kwargs):
         odom_topic = LIO.get('odom_topic', '/odom')
         if odom_topic:
             nodes += _odometry_nodes(cfg, LIO, odom_topic, base, map_frame, imu_raw_topic, use_sim_time)
+
+    # (2026-12-18) /local_map: bản đồ cục bộ ô 1 cm quanh robot, phát khi motion planning gửi /local_map_release = 1
+    #   (căn robot lùi vào kệ), tắt khi = 0. Chỉ khi ĐỊNH VỊ; dữ liệu = đám điểm FAST-LIO2 đang quét (cần
+    #   lio.use_fastlio_cloud). Thông số ở mục local_map: của cấu hình. /map, /odom không đổi.
+    nodes += _local_map_nodes(cfg, LIO, localization and lio, fastlio_cloud, scan_topic, map_frame, base,
+                              use_sim_time, NODES_DIR)
 
     return nodes
 
