@@ -12,7 +12,7 @@ Tham số:
   tf_front, tf_rear : [x, y, z, roll, pitch, yaw] của từng LiDAR so với base_link (lấy từ yaml)
   max_dt            : lệch giờ tối đa để ghép (giây, mặc định 0.05)
   range_scale_front, range_scale_rear : hệ số hiệu chỉnh cự ly của từng LiDAR (nhân x y z trong khung chính LiDAR đó,
-                      mặc định 1.0 = không đổi). Bù bản đồ bị ngắn khi robot chạy (đo bằng hàng cột sảnh tầng 1, 2026-12-05).
+                      mặc định 1.0 = không đổi). Bù bản đồ bị ngắn khi robot chạy.
 """
 import math
 from collections import deque
@@ -140,7 +140,7 @@ def main():
         rclpy.spin(DualLidarMerger())
     except (KeyboardInterrupt, ExternalShutdownException):   # Ctrl+C / launch tắt: thoát êm, không in lỗi
         pass
-    except Exception:          # (2026-10-21) Ctrl+C đúng lúc rclpy tạo wait set → RCLError "context is not valid"
+    except Exception:          # Ctrl+C đúng lúc rclpy tạo wait set → RCLError "context is not valid"
         if rclpy.ok():         # đang chạy thật mà lỗi → vẫn báo
             raise
 

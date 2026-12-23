@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""[tự viết – điều chỉnh code GitHub hku-mars/FAST_LIO nhánh ROS2, 2026-10-16]
+"""[tự viết – điều chỉnh code GitHub hku-mars/FAST_LIO nhánh ROS2]
 Thêm tuỳ chọn ÉP MẶT PHẲNG cho robot chạy trên sàn phẳng (tham số ROS mapping.ep_mat_phang, mặc định TẮT = như bản gốc;
 trong file cấu hình RBV1 là lio.fastlio.mapping.planar_constraint, launch tự đổi sang tên tham số này).
 
 Vì sao: LiDAR Unitree L2 lắp ngửa chỉ thấy TRẦN, không thấy sàn → FAST-LIO không đo được độ cao z; đi qua khu trần cao/thấp
-khác nhau nó hiểu nhầm là robot lên/xuống, z trôi tới ±6 m rồi phân kỳ (newdata2, giây 1060–1216).
+khác nhau nó hiểu nhầm là robot lên/xuống, z trôi tới ±6 m rồi phân kỳ.
 Cách làm: sau MỖI lần cập nhật vị trí (mỗi lần quét), giữ nguyên x, y và góc quay trái/phải (yaw); đặt z = 0, vận tốc đứng = 0,
 bỏ nghiêng (roll = pitch = 0, tính theo khung lúc khởi động – IMU nằm ngang); đặt độ bất định của 4 thông số đó về gần 0 để
 bộ lọc Kalman coi chúng là chắc chắn. Không dùng được khi robot đi dốc/cầu thang.

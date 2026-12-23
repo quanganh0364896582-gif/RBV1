@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""[tự viết – điều chỉnh code GitHub hku-mars/FAST_LIO nhánh ROS2 (a4743b09) + ikd-Tree đi kèm, 2026-10-22]
+"""[tự viết – điều chỉnh code GitHub hku-mars/FAST_LIO nhánh ROS2 (a4743b09) + ikd-Tree đi kèm]
 Hai chỗ sửa cho FAST-LIO NHẸ hơn trên máy robot yếu. Chạy lại nhiều lần vẫn an toàn.
 
 1) include/ikd-Tree/ikd_Tree.cpp – luồng phụ "dựng lại cây" (multi_thread_rebuild) tự thức dậy mỗi 100 µs

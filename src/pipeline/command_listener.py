@@ -22,7 +22,7 @@ Chỉ phản ứng khi mode ĐỔI (HMI có thể phát lặp lại cùng 1 bả
 TÊN BẢN ĐỒ MỚI – topic /map_name (std_msgs/String): CHỈ để đặt tên cho lượt SLAM (HMI phát TRƯỚC lệnh SLAM).
   - Tên nhận được dùng cho lệnh SLAM KẾ TIẾP (1 lần); tên tới chậm ≤ 0,5 s sau lệnh vẫn được dùng. AUTO không dùng.
   - SLAM + tên N → vẽ vào ~/RBV1_output/maps/N/ ; đã có thư mục N thì bản cũ được đổi tên thành N_old_<ngày_giờ>
-    (không xoá).   SLAM không có tên mới → thư mục theo ngày giờ như trước.
+    (không xoá).   SLAM không có tên mới → thư mục đặt theo ngày giờ.
 CHỌN BẢN ĐỒ ĐỂ ĐỊNH VỊ – topic /selected_map (std_msgs/String): HMI phát bản đồ người dùng chọn ở chế độ định vị.
   - Nội dung: tên thư mục trong ~/RBV1_output/maps (vd "Phòng_B2"), hoặc đường dẫn đầy đủ tới thư mục đó,
     hoặc vkist_floor2 (bản đồ VKIST trong gói). Thư mục phải có rtabmap.db.
@@ -33,7 +33,7 @@ CHỌN BẢN ĐỒ ĐỂ ĐỊNH VỊ – topic /selected_map (std_msgs/String):
     đó (toạ độ cũ thuộc bản đồ cũ); người dùng bấm lại "vị trí hiện tại" nếu robot đang ở chỗ khác.
   - Không có bản đồ đó → KHÔNG bật định vị (tránh định vị nhầm bản đồ), chờ HMI chọn lại.
     AUTO mà không kèm original_poss → dùng chỗ xuất phát của bản đồ đã chọn.
-  - Không ai phát /selected_map → như trước: bản đồ vừa vẽ, chưa có thì bản đồ mới nhất.
+  - Không ai phát /selected_map → dùng bản đồ vừa vẽ, chưa có thì bản đồ mới nhất.
   Tên được lọc: dấu cách → "_", chỉ giữ chữ, số, "-", "_", ".".
 BẢN ĐỒ /map: từ lúc STOP lưu xong bản đồ cho tới khi SLAM mới bắt đầu (gồm cả lúc AUTO đang định vị),
   CHÍNH chương trình này phát bản đồ đã lưu (map.pgm/.yaml) lên /map – nav_msgs/OccupancyGrid khung map,
@@ -782,6 +782,7 @@ def main():
                           a.map_topic, a.map_every, a.selected_map_topic)
 
     def on_signal(signum, frame):
+        """Ctrl+C / kill: báo vòng lặp chính dừng."""
         lis.quit = True
     signal.signal(signal.SIGINT, on_signal)
     signal.signal(signal.SIGTERM, on_signal)

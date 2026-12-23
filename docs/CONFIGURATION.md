@@ -33,7 +33,7 @@
 
 Muốn dùng cấu hình khác: chép file thành tên mới trong `configs/` rồi chạy với `--config configs/<tên>.yaml`.
 
-**Tên khoá đổi sang tiếng Anh (16/12/2026)** – file cấu hình tự sửa từ bản cũ phải đổi theo:
+**Bảng đổi tên khoá** – chỉ cần khi còn dùng file cấu hình trước 16/12/2026 (khoá tiếng Việt):
 
 | Khoá cũ | Khoá mới |
 |---|---|

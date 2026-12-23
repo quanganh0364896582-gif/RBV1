@@ -1,5 +1,7 @@
 # Kiến trúc RBV1
 
+Từ nào chưa rõ: xem [GLOSSARY.md](GLOSSARY.md).
+
 ## 1. Pipeline
 
 ```
@@ -42,6 +44,18 @@ run_on_command.py
    └─► src/pipeline/command_listener.py   nghe /cmd_in + /map_name + /selected_map → gọi run_mapping.py / run_localization.py
 ```
 
+**Đọc code từ đâu:** theo đúng thứ tự gọi ở trên. Trong `slam_localization.launch.py`, bắt đầu từ hàm `launch_setup()`
+ở cuối file; mỗi hàm nó gọi lo một phần:
+
+| Hàm | Việc |
+|---|---|
+| `load_config`, `resolve_settings` | đọc yaml, tính các lựa chọn dùng chung |
+| `rtabmap_node` | RTAB-Map: nối vòng, `/map`, định vị |
+| `sensor_tf_nodes` | vị trí lắp LiDAR, IMU |
+| `fastlio_nodes` | ghép 2 LiDAR + FAST-LIO2 |
+| `odometry_nodes` | EKF phát `/odom` |
+| `icp_odometry_node`, `fallback_lidar_nodes`, `fallback_imu_nodes` | đường dự phòng, cấu hình mặc định không dùng |
+
 ## 2. Thư mục và file
 
 | File / thư mục | Vai trò | Nguồn |
@@ -61,7 +75,7 @@ run_on_command.py
 | `scripts/install_fastlio.sh` | tải + vá + build FAST-LIO2 vào `~/vkist_ws` (1 lần; lệnh chạy tự gọi nếu thiếu) | tự viết |
 | `scripts/fastlio_patches/patch_planar_constraint.py` | vá FAST-LIO2: ép chạy trên mặt phẳng (z = 0, không nghiêng) | điều chỉnh GitHub |
 | `scripts/fastlio_patches/patch_lightweight.py` | vá FAST-LIO2: nhẹ hơn + đưa lần quét đã sửa méo cho RTAB-Map | điều chỉnh GitHub |
-| `maps/vkist_floor2/` | bản đồ tầng 2 toà VKIST đã vẽ sẵn (định vị ngay được) | kết quả |
+| `maps/vkist_floor2/` | bản đồ tầng 2 toà VKIST đã vẽ sẵn; không có trên GitHub, nằm trong `RBV1.zip` | kết quả |
 
 Phần mềm GitHub dùng (không sửa, trừ FAST-LIO2):
 [RTAB-Map](https://github.com/introlab/rtabmap_ros) (cài bằng apt, BSD),

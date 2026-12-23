@@ -1,5 +1,7 @@
 # RBV1 – LiDAR SLAM & Localization cho robot VKIST
 
+> Mới xem dự án? Đọc trang này, rồi [bảng thuật ngữ](docs/GLOSSARY.md), rồi [kiến trúc](docs/ARCHITECTURE.md).
+
 Vẽ bản đồ 2D và định vị robot (2 LiDAR Unitree L2 + IMU HWT905) bằng **FAST-LIO2 + RTAB-Map**, `/odom` do
 **robot_localization (EKF)** phát, trên Ubuntu 24.04, ROS 2 Jazzy.
 
@@ -22,7 +24,7 @@ RBV1/
 ├── launch/
 │   └── slam_localization.launch.py  # khởi động các node ROS 2 theo file cấu hình
 ├── maps/
-│   └── vkist_floor2/                # bản đồ tầng 2 toà VKIST vẽ sẵn (định vị ngay được)
+│   └── vkist_floor2/                # bản đồ tầng 2 toà VKIST vẽ sẵn – KHÔNG có trên GitHub (xem dưới)
 ├── src/
 │   ├── nodes/                       # node ROS 2 của gói
 │   │   ├── dual_lidar_merger.py     #   ghép LiDAR sau vào khung LiDAR trước
@@ -46,12 +48,16 @@ RBV1/
 Bản đồ vẽ ra ghi **ngoài gói**, ở `~/RBV1_output/maps/<tên hoặc ngày_giờ>/` (đổi gốc bằng biến `OUTPUT_DIR`).
 Định vị chỉ đọc bản đồ, không ghi gì.
 
+**Bản đồ mẫu `maps/vkist_floor2` không có trên GitHub** vì file quá nặng; nó nằm trong file `RBV1.zip` do nhóm SLAM gửi.
+Tải gói từ GitHub thì chép thư mục đó vào `maps/`, hoặc tự vẽ bản đồ bằng `run_mapping.py` trước khi định vị.
+
 ## Cài đặt (1 lần)
 
 ```bash
 # ROS 2 Jazzy desktop đã có sẵn. Cài thêm:
 sudo apt update
-sudo apt install ros-jazzy-rtabmap-ros ros-jazzy-robot-localization ros-jazzy-nav2-map-server \n                 ros-jazzy-rosbag2-storage-mcap
+sudo apt install ros-jazzy-rtabmap-ros ros-jazzy-robot-localization ros-jazzy-nav2-map-server \
+                 ros-jazzy-rosbag2-storage-mcap
 
 # FAST-LIO2 (tải mã nguồn, vá, build vào ~/vkist_ws – khoảng 5–10 phút, cần mạng + mật khẩu sudo):
 cd RBV1
@@ -65,7 +71,7 @@ Nếu bỏ qua bước FAST-LIO2, lần chạy đầu sẽ tự gọi `scripts/i
 ```bash
 cd RBV1
 python3 run_mapping.py                            # robot: vẽ bản đồ (driver đã bật), Ctrl+C để lưu
-python3 run_localization.py                       # robot: định vị trên bản đồ mới nhất
+python3 run_localization.py                       # robot: định vị trên bản đồ mới nhất (cần có bản đồ trước)
 python3 run_mapping.py --bag /duong/dan/bag       # máy tính: vẽ bản đồ từ dữ liệu có sẵn
 ```
 
@@ -73,6 +79,7 @@ python3 run_mapping.py --bag /duong/dan/bag       # máy tính: vẽ bản đồ
 
 | File | Nội dung |
 |---|---|
+| [docs/GLOSSARY.md](docs/GLOSSARY.md) | giải nghĩa thuật ngữ cho người mới |
 | [docs/USAGE.md](docs/USAGE.md) | vẽ bản đồ, định vị, tuỳ chọn dòng lệnh, biến môi trường, kiểm topic |
 | [docs/HMI_COMMANDS.md](docs/HMI_COMMANDS.md) | chạy theo lệnh HMI: `/cmd_in`, `/map_name` (tên SLAM), `/selected_map` (bản đồ định vị), phát `/map` |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | pipeline, vai trò từng file, nguồn GitHub / tự viết, topic |

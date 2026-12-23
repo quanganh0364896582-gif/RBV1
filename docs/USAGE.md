@@ -38,7 +38,7 @@ Kết quả: `~/RBV1_output/maps/<ngày_giờ>/`
 
 ```bash
 python3 run_localization.py                      # bản đồ mới nhất đã vẽ
-python3 run_localization.py --map vkist_floor2   # bản đồ tầng 2 VKIST có sẵn (ảnh chỗ đặt robot: maps/vkist_floor2/start_pose.png)
+python3 run_localization.py --map vkist_floor2   # bản đồ tầng 2 VKIST có trong RBV1.zip, không có trên GitHub (ảnh chỗ đặt robot: maps/vkist_floor2/start_pose.png)
 python3 run_localization.py --map ~/RBV1_output/maps/20261105_101500   # bản đồ chỉ định
 python3 run_localization.py 2.5 -1.0 90          # robot đặt ở chỗ khác: x (m) y (m) góc (độ) trên bản đồ
 ```

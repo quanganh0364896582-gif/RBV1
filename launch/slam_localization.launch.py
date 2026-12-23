@@ -12,7 +12,11 @@
 #                                     phát /odom 25 Hz (nav_msgs/Odometry, khung map → base_link) cho planner
 #    tf2_ros/static_transform_publisher  vị trí lắp LiDAR, IMU (frames.publish_static_tf: true)
 #  Dự phòng (tự bật khi FAST-LIO trên máy chưa vá nhẹ / cấu hình không dùng FAST-LIO trực tiếp):
-#    icp_odometry / lidar_deskewing / point_cloud_aggregator của RTAB-Map (cách cũ).
+#    icp_odometry / lidar_deskewing / point_cloud_aggregator của RTAB-Map.
+#
+#  Đọc file này từ hàm launch_setup() (gần cuối): đọc cấu hình → tạo node đường chạy chính → tạo node dự phòng.
+#    A. Hàm phụ nhỏ   B. Đọc cấu hình (load_config, resolve_settings)   C. Đường chạy chính   D. Đường dự phòng
+#  Thuật ngữ (odometry, TF, nối vòng, sửa méo...): docs/GLOSSARY.md
 #
 #  Thường được src/pipeline/run_pipeline.sh gọi. Chạy tay:
 #    ros2 launch launch/slam_localization.launch.py config:=configs/unitree_l2_dual_lidar.yaml \
@@ -20,6 +24,7 @@
 # =====================================================================
 import math
 import os
+from types import SimpleNamespace
 
 import yaml
 from ament_index_python.packages import get_package_prefix
@@ -48,6 +53,7 @@ FASTLIO_PARAM_ALIASES = {'mapping.planar_constraint': 'mapping.ep_mat_phang'}
 FASTLIO_PLANAR_PARAM = 'mapping.ep_mat_phang'
 
 
+# ===================================================================== A. Hàm phụ nhỏ
 def _hide_topics(node_name, topics):
     """Remap: mỗi topic phụ /<tên> → /_vkist/<node_name>/<tên> (ẩn khỏi ros2 topic list)."""
     remaps = []
@@ -111,6 +117,11 @@ def _fastlio_has_lightweight_patch():
         return False
 
 
+def _xyzrpy(t):
+    """{x, y, z, roll, pitch, yaw} → danh sách 6 số thực, đúng thứ tự mà các node trong src/nodes nhận."""
+    return [float(t[k]) for k in ('x', 'y', 'z', 'roll', 'pitch', 'yaw')]
+
+
 def _static_tf(parent, child, t, use_sim_time):
     """Node tf2_ros phát TF tĩnh parent → child từ {x, y, z, roll, pitch, yaw} (vị trí lắp cảm biến)."""
     return Node(
@@ -121,45 +132,350 @@ def _static_tf(parent, child, t, use_sim_time):
                    '--frame-id', parent, '--child-frame-id', child])
 
 
-def _odometry_nodes(cfg, LIO, odom_topic, base, map_frame, imu_topic, use_sim_time):
-    """fastlio_odom_relay.py + robot_localization ekf_node phát /odom (thông số EKF ở mục odom_ekf: của cấu hình)."""
+def _package_node(file_name, use_sim_time, params):
+    """Chạy một node Python của gói (src/nodes/<file_name>) với các tham số ROS trong params."""
+    cmd = ['python3', os.path.join(NODES_DIR, file_name), '--ros-args',
+           '-p', 'use_sim_time:=%s' % str(use_sim_time).lower()]
+    for name, value in params.items():
+        cmd += ['-p', '%s:=%s' % (name, value)]
+    return ExecuteProcess(cmd=cmd, output='screen')
+
+
+# ===================================================================== B. Đọc cấu hình
+def load_config(context):
+    """Đọc file yaml, trả về (cfg, localization). Khi định vị, mục localization_lite ghi đè lên phần chung."""
+    with open(LaunchConfiguration('config').perform(context), encoding='utf-8') as f:
+        cfg = yaml.safe_load(f)
+    loc_arg = LaunchConfiguration('localization').perform(context)
+    localization = _bool(loc_arg) if loc_arg != '' else _bool(cfg['run']['localization'])
+
+    # Định vị phải kịp thời gian thực trên máy robot → dùng thông số nhẹ hơn. Vẽ bản đồ không bị ảnh hưởng.
+    lite = cfg.get('localization_lite') or {}
+    if localization and _bool(lite.get('enabled', False)):
+        overrides = {k: v for k, v in lite.items() if k != 'enabled'}
+        _merge_into(cfg, overrides)
+        print('[slam_localization] localization_lite: ' + ' '.join(_flat_names(overrides)))
+    return cfg, localization
+
+
+def resolve_settings(context, cfg, localization):
+    """Tính một lần mọi lựa chọn dùng chung cho các hàm tạo node (topic, khung toạ độ, nhánh nào được bật)."""
+    s = SimpleNamespace(localization=localization)
+    s.cfg_path = LaunchConfiguration('config').perform(context)
+    run = cfg['run']
+    s.database = os.path.abspath(LaunchConfiguration('database').perform(context) or run['database'])
+    s.use_sim_time = run.get('source', 'live') == 'bag'
+    s.loop_mode = _loop_mode(context, cfg)
+
+    frames = cfg['frames']
+    s.base = frames['base']
+    s.map_frame, s.odom_frame = frames.get('map', 'map'), frames.get('odom', 'odom')
+
+    # --- LiDAR trước: mục lidar1. Cấu hình kiểu cũ (topics.lidar + frames.lidar + tf_base_to_lidar) vẫn đọc được.
+    L1 = cfg.get('lidar1')
+    if L1:
+        s.lidar_topic, s.lidar_frame, s.tf_lidar1 = L1['topic'], L1['frame'], L1.get('tf_base_to_lidar1')
+    else:
+        s.lidar_topic, s.lidar_frame, s.tf_lidar1 = cfg['topics']['lidar'], frames['lidar'], cfg.get('tf_base_to_lidar')
+    # --- LiDAR sau (tuỳ chọn)
+    L2 = cfg.get('lidar2') or {}
+    s.lidar2 = _bool(L2.get('enabled', False))
+    s.lidar2_topic = L2['topic'] if s.lidar2 else None
+    # Hệ số hiệu chỉnh cự ly từng LiDAR: tham số launch (hệ số lưu cùng bản đồ, khi định vị) ưu tiên hơn yaml
+    s.range_scale_front = float(LaunchConfiguration('range_scale_front').perform(context).strip()
+                                or (L1 or {}).get('range_scale', 1.0))
+    s.range_scale_rear = float(LaunchConfiguration('range_scale_rear').perform(context).strip()
+                               or L2.get('range_scale', 1.0))
+
+    # --- Thông số chung của LiDAR
+    L = cfg['lidar']
+    s.voxel_size = float(L['voxel_size'])
+    s.deskewing, s.deskewing_slerp = _bool(L['deskewing']), _bool(L['deskewing_slerp'])
+    # IMU có thể tới trễ (driver gửi dồn đợt): chờ TF lâu hơn và để hàng đợi dài hơn thì không bỏ lần quét nào
+    s.tf_wait = float(L.get('tf_wait', 0.2))
+    s.scan_queue = int(L.get('scan_queue', 5))
+    s.queue_params = ({'topic_queue_size': s.scan_queue, 'sync_queue_size': s.scan_queue}
+                      if 'scan_queue' in L else {})
+
+    # --- FAST-LIO2: đo đường bằng LiDAR + IMU (có gia tốc kế) nên không bị "mù" ở hành lang dài như icp_odometry.
+    LIO = cfg.get('lio') or {}
+    s.lio = _bool(LIO.get('enabled', False))
+    s.lio_frame = LIO.get('odom_frame', 'camera_init')
+    # lio.mode: direct = RTAB-Map dùng thẳng vị trí FAST-LIO qua TF. Cây TF: map → camera_init → body → base_link
+    #           guess  = FAST-LIO chỉ làm điểm đoán cho icp_odometry: map → odom_icp → camera_init → body → base_link
+    s.lio_direct = s.lio and str(LIO.get('mode', 'guess')).lower() == 'direct'
+    if s.lio and s.odom_frame == s.lio_frame:
+        s.odom_frame = 'odom_icp'        # icp_odometry không được phát trùng tên khung với FAST-LIO
+    # fastlio_cloud: RTAB-Map nhận thẳng đám điểm FAST-LIO đã sửa méo (2 LiDAR đã ghép, cùng giờ với vị trí nên không
+    #   phải chờ TF) → không cần các node dự phòng ở phần D. Cần bản vá patch_lightweight.py; thiếu thì tự dùng dự phòng.
+    s.fastlio_cloud = s.lio_direct and _bool(LIO.get('use_fastlio_cloud', False))
+    if s.fastlio_cloud and not _fastlio_has_lightweight_patch():
+        print('[slam_localization] NOTE: lio.use_fastlio_cloud is true but FAST-LIO on this machine lacks the '
+              'lightweight patch (no publish.vkist_body_xyzi parameter) -> falling back to lidar_deskewing + '
+              'point_cloud_aggregator. Reinstall once: bash scripts/install_fastlio.sh')
+        s.fastlio_cloud = False
+
+    # --- IMU. IMU HWT905 không gửi hướng → khi có node cần hướng thì chạy thêm bộ lọc Madgwick (<topic>/filtered).
+    s.imu_raw_topic = cfg['topics'].get('imu') or ''
+    s.imu_used = s.imu_raw_topic != ''
+    # Chế độ direct không node nào cần hướng: FAST-LIO dùng IMU thô, RTAB-Map ép 2D (Reg/Force3DoF) nên bỏ qua IMU
+    s.rtabmap_uses_imu = s.imu_used and (not s.lio_direct or _bool(LIO.get('rtabmap_use_imu', False)))
+    s.imu_filter = (s.imu_used and _bool(cfg['topics'].get('imu_filter', False))
+                    and (s.rtabmap_uses_imu or not s.lio_direct))
+    s.imu_topic = s.imu_raw_topic.rstrip('/') + '/filtered' if s.imu_filter else s.imu_raw_topic
+
+    # --- Sửa méo dự phòng: lidar_deskewing cần một khung "đứng yên" trong lúc quét (của FAST-LIO, hoặc dựng từ IMU)
+    if s.lio:
+        s.fixed_frame = s.lio_frame
+    else:
+        s.fixed_frame = s.base + '_stabilized' if s.imu_used else ''
+    s.deskew_node = bool(s.fixed_frame) and s.deskewing and not s.fastlio_cloud
+
+    # --- Đám điểm đưa vào RTAB-Map
+    if s.fastlio_cloud:
+        s.scan_topic = HIDDEN_NS + 'fastlio/cloud_registered_body'
+    elif s.lidar2:
+        s.scan_topic = '/lidar_combined'
+    else:
+        s.scan_topic = _deskewed(s, s.lidar_topic)
+    print('[slam_localization] RTAB-Map LiDAR input: %s | Madgwick filter: %s | RTAB-Map uses IMU: %s'
+          % (s.scan_topic, 'ON' if s.imu_filter else 'off', 'yes' if s.rtabmap_uses_imu else 'no'))
+    return s
+
+
+def _loop_mode(context, cfg):
+    """Nối vòng: 'on' | 'off' | '' (không khai). Tham số launch loop:= ưu tiên hơn loop_closure.enabled trong yaml."""
+    mode = LaunchConfiguration('loop').perform(context).strip().lower()
+    loop_cfg = cfg.get('loop_closure') or {}
+    if not mode and 'enabled' in loop_cfg:
+        mode = 'on' if _bool(loop_cfg['enabled']) else 'off'
+    if mode not in ('', 'on', 'off'):
+        raise RuntimeError("launch argument loop must be 'on' or 'off', not '%s'" % mode)
+    return mode
+
+
+def _deskewed(s, topic):
+    """Tên topic sau khi sửa méo (giữ nguyên nếu không chạy node sửa méo)."""
+    return topic + '/deskewed' if s.deskew_node else topic
+
+
+# ===================================================================== C. Đường chạy chính
+def fastlio_nodes(cfg, s):
+    """Ghép 2 LiDAR (dual_lidar_merger.py) + FAST-LIO2 + TF tĩnh body → base_link."""
+    LIO = cfg['lio']
+    nodes = []
+    param_files, params = _fastlio_params(LIO, s)
+
+    if _bool(LIO.get('dual_lidar', False)) and s.lidar2:
+        nodes.append(_package_node('dual_lidar_merger.py', s.use_sim_time, {
+            'front_topic': s.lidar_topic, 'rear_topic': s.lidar2_topic, 'out_topic': '/lidar_lio/points',
+            'tf_front': _xyzrpy(s.tf_lidar1), 'tf_rear': _xyzrpy(cfg['lidar2']['tf_base_to_lidar2']),
+            'range_scale_front': s.range_scale_front, 'range_scale_rear': s.range_scale_rear}))
+        params['common.lid_topic'] = '/lidar_lio/points'
+    if s.fastlio_cloud:   # phát đám điểm đã sửa méo (khung body, chỉ x y z intensity) cho RTAB-Map
+        params.update({'publish.scan_publish_en': True, 'publish.scan_bodyframe_pub_en': True,
+                       'publish.dense_publish_en': False, 'publish.vkist_body_xyzi': True})
+
+    # passive: các luồng song song (OpenMP) của FAST-LIO ngủ khi chờ việc thay vì quay vòng giữ chỗ → bớt CPU
+    omp = str(LIO.get('omp_wait_policy', '') or '').strip()
+    nodes.append(Node(package='fast_lio', executable='fastlio_mapping', output='screen',
+                      parameters=param_files + [params],
+                      remappings=_hide_topics('fastlio', FASTLIO_UNUSED_TOPICS),
+                      additional_env={'OMP_WAIT_POLICY': omp.upper()} if omp else None))
+    if not param_files:
+        print('[slam_localization] FAST-LIO: imu_topic=%s lid_topic=%s extrinsic_T=%s extrinsic_R=%s'
+              % (params['common.imu_topic'], params['common.lid_topic'],
+                 params['mapping.extrinsic_T'], params['mapping.extrinsic_R']))
+    nodes.append(_static_tf(LIO.get('body_frame', 'body'), s.base, LIO['tf_body_to_base'], s.use_sim_time))
+    return nodes
+
+
+def _fastlio_params(LIO, s):
+    """Thông số FAST-LIO, trả về (danh sách file, dict tham số). Lấy từ mục lio.fastlio của yaml chính;
+    không có mục này thì dùng file riêng lio.config."""
+    params = {'use_sim_time': s.use_sim_time}
+    if not isinstance(LIO.get('fastlio'), dict):
+        return [_find_config_file(str(LIO['config']), s.cfg_path)], params
+
+    fl = _flatten_params(LIO['fastlio'])
+    for key, compiled in FASTLIO_PARAM_ALIASES.items():     # tên tiếng Anh trong yaml → tên đã biên dịch
+        if key in fl:
+            fl[compiled] = fl.pop(key)
+    fl.setdefault('common.imu_topic', s.imu_raw_topic)
+    fl.setdefault('common.lid_topic', s.lidar_topic)
+    # Vị trí LiDAR trước trong khung IMU (extrinsic) = (base trong khung body) ∘ (LiDAR trong khung base)
+    if 'mapping.extrinsic_T' not in fl or 'mapping.extrinsic_R' not in fl:
+        Rb, tb = _rpy(LIO['tf_body_to_base'])
+        Rl, tl = _rpy(s.tf_lidar1)
+        R = [[sum(Rb[i][k] * Rl[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+        t = [sum(Rb[i][k] * tl[k] for k in range(3)) + tb[i] for i in range(3)]
+        fl.setdefault('mapping.extrinsic_T', [round(v, 4) + 0.0 for v in t])
+        fl.setdefault('mapping.extrinsic_R', [round(v, 4) + 0.0 for row in R for v in row])
+    params.update(fl)
+    return [], params
+
+
+def _find_config_file(name, cfg_path):
+    """Đường dẫn file cấu hình phụ: tìm cạnh file cấu hình chính, rồi trong configs/ của gói."""
+    if not os.path.isabs(name):
+        for folder in (os.path.dirname(os.path.abspath(cfg_path)),
+                       os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'configs')):
+            if os.path.exists(os.path.join(folder, name)):
+                return os.path.join(folder, name)
+    return name
+
+
+def rtabmap_node(cfg, s):
+    """RTAB-Map: nối vòng, dựng bản đồ 2D /map (vẽ bản đồ) hoặc bám theo bản đồ đã lưu (định vị)."""
+    params = {
+        'subscribe_depth': False,
+        'subscribe_rgb': False,
+        'subscribe_odom_info': True,
+        'subscribe_scan_cloud': True,
+        'map_frame_id': s.map_frame,
+        'odom_sensor_sync': True,
+        'database_path': s.database,
+        'RGBD/ProximityMaxGraphDepth': '0',
+        'RGBD/ProximityPathMaxNeighbors': '1',
+        'RGBD/AngularUpdate': '0.05',
+        'RGBD/LinearUpdate': '0.05',
+        'Mem/NotLinkedNodesKept': 'false',
+        'Mem/STMSize': '30',
+        'Reg/Strategy': '1',
+        'Icp/CorrespondenceRatio': str(cfg['lidar']['min_loop_closure_overlap']),
+    }
+    if s.lio_direct:
+        params.update({'subscribe_odom_info': False, 'odom_frame_id': s.lio_frame})
+    # Mục rtabmap: của yaml. Khoá có "/" (Grid/..., RGBD/...) là tham số thư viện RTAB-Map → chuỗi;
+    # khoá không có "/" là tham số ROS của node → giữ nguyên kiểu số/bool.
+    params.update({k: (str(v) if '/' in k else v) for k, v in cfg.get('rtabmap', {}).items()})
+    params.update(_loop_closure_params(s))
+    if s.localization:
+        # RTAB-Map tự nạp tham số lưu trong rtabmap.db cho khoá nào không đặt ở đây. Bản đồ vẽ với loop = off sẽ tắt
+        # luôn việc dò chỗ cũ khi định vị → đặt rõ về mặc định của RTAB-Map.
+        params.setdefault('RGBD/ProximityBySpace', 'true')
+        params.setdefault('Rtabmap/LoopThr', '0.11')
+        params['Mem/IncrementalMemory'] = 'False'        # chỉ đọc bản đồ, không thêm vào
+        params['Mem/InitWMWithAllNodes'] = 'True'
+        p = cfg.get('initial_pose') or {}
+        if p:                                            # định dạng RTAB-Map: "x y z roll pitch yaw"
+            params['initial_pose'] = '%f %f 0 0 0 %f' % (
+                float(p.get('x', 0)), float(p.get('y', 0)), float(p.get('yaw', 0)))
+
+    return Node(package='rtabmap_slam', executable='rtabmap', output='screen',
+                parameters=[_shared_rtabmap_params(s), params],
+                remappings=_rtabmap_remappings(s) + _hide_topics('rtabmap', RTABMAP_UNUSED_TOPICS) + _hide_map(s),
+                arguments=[] if s.localization else ['-d'])       # -d: xoá database cũ, vẽ bản đồ mới
+
+
+def _loop_closure_params(s):
+    """Tham số nối vòng theo s.loop_mode.
+    RGBD/OptimizeMaxError = ngưỡng loại nối vòng làm bản đồ sai nhiều: vẽ 2.5, định vị 1 (lý do: docs/CONFIGURATION.md)."""
+    if not s.loop_mode:
+        return {}
+    params = {'RGBD/LoopClosureIdentityGuess': 'false',
+              'RGBD/OptimizeMaxError': '1' if s.localization else '2.5'}
+    if s.loop_mode == 'on':
+        params['odom_tf_angular_variance'] = 0.0001      # tin góc FAST-LIO hơn → nối vòng khó bẻ góc phòng
+    elif not s.localization:                             # định vị luôn cần dò chỗ cũ để bám bản đồ → không tắt
+        params.update({'RGBD/ProximityBySpace': 'false', 'Rtabmap/LoopThr': '1'})
+    return params
+
+
+def _shared_rtabmap_params(s):
+    """Tham số chung của rtabmap và icp_odometry (ICP: giữ như lidar3d.launch.py gốc)."""
+    params = {
+        'use_sim_time': s.use_sim_time,
+        'frame_id': s.base,
+        'qos': 1,
+        'approx_sync': False,
+        'wait_for_transform': s.tf_wait,
+        'Icp/PointToPlane': 'true',
+        'Icp/Iterations': '10',
+        'Icp/VoxelSize': str(s.voxel_size),
+        'Icp/Epsilon': '0.001',
+        'Icp/PointToPlaneK': '20',
+        'Icp/PointToPlaneRadius': '0',
+        'Icp/MaxTranslation': '3',
+        'Icp/MaxCorrespondenceDistance': str(s.voxel_size * 10.0),
+        'Icp/Strategy': '1',
+        'Icp/OutlierRatio': '0.7',
+    }
+    if s.lio:   # sàn phẳng: chỉ x, y, góc quay; một lần khớp ICP không được nhảy quá 1 m so với vị trí FAST-LIO
+        params['Reg/Force3DoF'] = 'true'
+        params['Icp/MaxTranslation'] = '1'
+    return params
+
+
+def _rtabmap_remappings(s):
+    """Đổi tên topic vào của rtabmap / icp_odometry. 'scan' (LiDAR 2D) không dùng → tên giả, tránh nghe nhầm."""
+    imu = s.imu_topic if s.rtabmap_uses_imu else HIDDEN_NS + 'rtabmap/imu_not_used'
+    return [('odom', 'icp_odom'), ('imu', imu), ('scan', 'scan_2d_not_used'), ('scan_cloud', s.scan_topic)]
+
+
+def _hide_map(s):
+    """Chạy qua run_on_command.py: chương trình đó tự phát /map từ map.pgm → ẩn /map của RTAB-Map để không phát trùng."""
+    if not (s.localization and os.environ.get('VKIST_HIDE_RTABMAP_MAP', '') == '1'):
+        return []
+    print('[slam_localization] /map is published by the command listener (map.pgm); RTAB-Map /map -> %srtabmap/map'
+          % HIDDEN_NS)
+    return [('map', HIDDEN_NS + 'rtabmap/map')]
+
+
+def sensor_tf_nodes(cfg, s):
+    """TF tĩnh: vị trí lắp LiDAR trước / sau và IMU so với base_link."""
+    frames = cfg['frames']
+    imu_frame, lidar_to_imu = frames.get('imu'), cfg.get('tf_lidar_to_imu')
+    nodes = []
+    if _bool(frames.get('publish_static_tf', False)):
+        nodes.append(_static_tf(s.base, s.lidar_frame, s.tf_lidar1, s.use_sim_time))
+        if s.lidar2 and cfg['lidar2'].get('tf_base_to_lidar2'):
+            nodes.append(_static_tf(s.base, cfg['lidar2']['frame'], cfg['lidar2']['tf_base_to_lidar2'], s.use_sim_time))
+        if frames.get('tf_base_to_imu') and imu_frame and not lidar_to_imu:
+            nodes.append(_static_tf(s.base, imu_frame, frames['tf_base_to_imu'], s.use_sim_time))
+    if lidar_to_imu and imu_frame:       # (tuỳ chọn) IMU nằm trong LiDAR: khai vị trí so với LiDAR
+        nodes.append(_static_tf(s.lidar_frame, imu_frame, lidar_to_imu, s.use_sim_time))
+    return nodes
+
+
+def odometry_nodes(cfg, s):
+    """/odom cho planner: fastlio_odom_relay.py + robot_localization ekf_node (mục odom_ekf: của yaml)."""
+    LIO = cfg['lio']
+    odom_topic = LIO.get('odom_topic', '/odom')
+    if not odom_topic:
+        return []
     try:
         get_package_prefix('robot_localization')
     except Exception:
         raise RuntimeError('robot_localization is not installed (needed for /odom): '
                            'sudo apt install ros-jazzy-robot-localization')
     E = dict(cfg.get('odom_ekf') or {})
-    world = map_frame if _bool(LIO.get('odom_in_map_frame', False)) else LIO.get('odom_frame', 'camera_init')
     relay_topic = HIDDEN_NS + 'odom_ekf/input'
     ekf_params = {
-        'use_sim_time': use_sim_time,
+        'use_sim_time': s.use_sim_time,
         'frequency': float(E.pop('frequency', 25.0)),
         'two_d_mode': True,
         'publish_tf': False,                    # TF do FAST-LIO2 + RTAB-Map phát
-        'map_frame': map_frame,
+        'map_frame': s.map_frame,
         'odom_frame': 'odom_ekf_unused',        # không phát TF nên tên này không dùng tới
-        'base_link_frame': base,
-        'world_frame': world,
-        # odom0: vị trí FAST-LIO2 đã ở khung base_link (khung gốc camera_init); EKF tự đổi sang world_frame bằng TF
-        'odom0': relay_topic,
+        'base_link_frame': s.base,
+        # khung map = đã cộng phần sửa của RTAB-Map (EKF tự đổi khung bằng TF map → camera_init)
+        'world_frame': s.map_frame if _bool(LIO.get('odom_in_map_frame', False)) else s.lio_frame,
+        'odom0': relay_topic,                   # vị trí FAST-LIO2 đã đổi sang base_link: lấy x, y, yaw
         #               x     y     z      roll   pitch  yaw   vx     vy     vz     vr     vp     vyaw   ax     ay     az
         'odom0_config': [True, True, False, False, False, True, False, False, False, False, False, False, False, False, False],
         'odom0_differential': False,
         'odom0_queue_size': 20,
-        'imu0': imu_topic,                      # chỉ con quay trục z (IMU HWT905 không có hướng)
+        'imu0': s.imu_raw_topic,                # chỉ con quay trục z (IMU HWT905 không có hướng)
         'imu0_config': [False] * 11 + [True] + [False] * 3,
         'imu0_differential': False,
         'imu0_remove_gravitational_acceleration': False,
         'imu0_queue_size': 50,
     }
     ekf_params.update(E)                        # khoá khác trong odom_ekf: ghi đè / thêm tham số ekf_node
-    v6 = lambda t: [float(t[k]) for k in ('x', 'y', 'z', 'roll', 'pitch', 'yaw')]
-    relay = ExecuteProcess(
-        cmd=['python3', os.path.join(NODES_DIR, 'fastlio_odom_relay.py'), '--ros-args',
-             '-p', 'use_sim_time:=%s' % str(use_sim_time).lower(),
-             '-p', 'input:=/Odometry', '-p', 'output:=%s' % relay_topic,
-             '-p', 'base_frame:=%s' % base, '-p', 'body_to_base:=%s' % v6(LIO['tf_body_to_base'])],
-        output='screen')
+    relay = _package_node('fastlio_odom_relay.py', s.use_sim_time, {
+        'input': '/Odometry', 'output': relay_topic, 'base_frame': s.base,
+        'body_to_base': _xyzrpy(LIO['tf_body_to_base'])})
     ekf = Node(package='robot_localization', executable='ekf_node', name='odom_ekf', output='screen',
                parameters=[ekf_params],
                remappings=[('odometry/filtered', odom_topic),
@@ -168,387 +484,96 @@ def _odometry_nodes(cfg, LIO, odom_topic, base, map_frame, imu_topic, use_sim_ti
     return [relay, ekf]
 
 
-def launch_setup(context: LaunchContext, *args, **kwargs):
-    """Đọc file cấu hình rồi tạo danh sách node ROS 2 (FAST-LIO2, RTAB-Map, ghép LiDAR, /odom, TF tĩnh...)."""
-    cfg_path = LaunchConfiguration('config').perform(context)
-    with open(cfg_path, encoding='utf-8') as f:
-        cfg = yaml.safe_load(f)
-
-    run = cfg['run']
-    # Ghi đè từ dòng lệnh (nếu có)
-    loc_arg = LaunchConfiguration('localization').perform(context)
-    localization = _bool(loc_arg) if loc_arg != '' else _bool(run['localization'])
-    # (2026-10-22) mục localization_lite: robot CHỈ định vị (bản đồ vẽ ở máy khác bằng cấu hình đầy đủ, không cần kịp
-    #   thời gian thực) → khi ĐỊNH VỊ, các khoá trong mục này GHI ĐÈ lên phần chung (FAST-LIO thưa hơn, RTAB-Map khớp
-    #   nhẹ hơn...). Vẽ bản đồ không bị ảnh hưởng. localization_lite.enabled: false = định vị dùng y hệt cấu hình vẽ.
-    lite = cfg.get('localization_lite') or {}
-    if localization and _bool(lite.get('enabled', False)):
-        overrides = {k: v for k, v in lite.items() if k != 'enabled'}
-        _merge_into(cfg, overrides)
-        print('[slam_localization] localization_lite: ' + ' '.join(_flat_names(overrides)))
-    db_arg = LaunchConfiguration('database').perform(context)
-    database = os.path.abspath(db_arg if db_arg != '' else run['database'])
-    use_sim_time = run.get('source', 'live') == 'bag'
-
-    frames = cfg['frames']
-    base = frames['base']
-    map_frame, odom_frame = frames.get('map', 'map'), frames.get('odom', 'odom')
-
-    # LiDAR 1: cách viết mới = mục lidar1 riêng (topic, frame, tf_base_to_lidar1, như mục lidar2);
-    #          cách viết cũ (cấu hình M2DGR) = topics.lidar + frames.lidar + tf_base_to_lidar → vẫn đọc được
-    L1 = cfg.get('lidar1')
-    if L1:
-        lidar_topic, lidar_frame, tf_lidar1 = L1['topic'], L1['frame'], L1.get('tf_base_to_lidar1')
-    else:
-        lidar_topic, lidar_frame, tf_lidar1 = cfg['topics']['lidar'], frames['lidar'], cfg.get('tf_base_to_lidar')
-    imu_topic = cfg['topics'].get('imu') or ''
-    imu_used = imu_topic != ''
-    # IMU không tự tính hướng (orientation luôn 0,0,0,1) → bật imu_filter_madgwick (GitHub: CCNYRoboticsLab/imu_tools),
-    # đúng cách lidar3d.launch.py gốc khuyên. Bộ lọc đọc imu_topic, xuất <imu_topic>/filtered có hướng.
-    imu_raw_topic = imu_topic
-    imu_filter = imu_used and _bool(cfg['topics'].get('imu_filter', False))
-    if imu_filter:
-        imu_topic = imu_raw_topic.rstrip('/') + '/filtered'
-
-    L = cfg['lidar']
-    voxel_size = float(L['voxel_size'])
-    deskewing = _bool(L['deskewing'])
-    deskewing_slerp = _bool(L['deskewing_slerp'])
-    # (tuỳ chọn) IMU đến trễ (driver gửi theo đợt): chờ TF lâu hơn + hàng đợi dài hơn để KHÔNG bỏ lần quét.
-    # Mặc định = bản gốc (0,2 s; hàng đợi 5). Dataset 13/10: IMU trễ tới 2,15 s → thử 2,5 s / 40.
-    tf_wait = float(L.get('tf_wait', 0.2))
-    scan_queue = int(L.get('scan_queue', 5))
-    # chỉ ghi đè hàng đợi khi yaml có khoá scan_queue (không có thì giữ mặc định của từng node)
-    queue_params = {'topic_queue_size': scan_queue, 'sync_queue_size': scan_queue} if 'scan_queue' in L else {}
-
-    # FAST-LIO2 làm odometry ngoài – nhánh ROS2 (https://github.com/hku-mars/FAST_LIO, GPL-2.0).
-    #   FAST-LIO dùng LiDAR + IMU (CẢ gia tốc kế) → đo được quãng tiến ở hành lang dài, chỗ icp_odometry bị "mù".
-    #   Ghép theo cách "odometry ngoài" của ví dụ GitHub rtabmap_demos/launch/husky/husky_slam3d.launch.py: FAST-LIO phát
-    #   TF camera_init → body (body = khung IMU); launch thêm TF tĩnh body → base_link. Cây TF (lio.mode truc_tiep):
-    #   map → camera_init → body → base_link   (cách cũ lio.mode guess: map → odom_icp → camera_init → body → base_link)
-    #   Biến wheel / W dưới đây = "có odometry ngoài" (tên giữ từ ví dụ gốc dùng odom bánh xe).
-    LIO = cfg.get('lio') or {}
-    lio = _bool(LIO.get('enabled', False))
-    W = {'enabled': True, 'frame': LIO.get('odom_frame', 'camera_init')} if lio else {}
-    wheel = _bool(W.get('enabled', False))
-    wheel_frame = W.get('frame', 'odom')
-    if wheel and odom_frame == wheel_frame:
-        odom_frame = 'odom_icp'          # icp_odometry không được phát trùng tên frame với bánh xe
-
-    # Giống bản gốc: có IMU thì tạo khung "ổn định" từ IMU để sửa méo LiDAR.
-    # Có odometry ngoài thì sửa méo theo khung của nó (biết cả dịch chuyển lẫn góc quay trong lúc quét).
-    if wheel:
-        fixed_frame_id = wheel_frame
-    else:
-        fixed_frame_id = base + '_stabilized' if imu_used else ''
-    deskew_node = bool(fixed_frame_id) and deskewing
-    lidar_topic_deskewed = lidar_topic + '/deskewed' if deskew_node else lidar_topic
-
-    # (tuỳ chọn) LIDAR THỨ 2 – theo ví dụ GitHub rtabmap_examples/launch/lidar3d_assemble_x2.launch.py:
-    #   sửa méo từng LiDAR riêng, rồi point_cloud_aggregator ghép 2 đám điểm thành 1 (trong khung base).
-    #   ICP và rtabmap dùng đám đã ghép, như khi chỉ có 1 LiDAR.
-    L2c = cfg.get('lidar2') or {}
-    # Hệ số hiệu chỉnh cự ly (bù bản đồ ngắn khi chạy, đo bằng hàng cột sảnh tầng 1): yaml, tham số launch ghi đè
-    _rsf = LaunchConfiguration('range_scale_front').perform(context).strip()
-    _rsr = LaunchConfiguration('range_scale_rear').perform(context).strip()
-    range_scale_front = float(_rsf) if _rsf else float((cfg.get('lidar1') or {}).get('range_scale', 1.0))
-    range_scale_rear = float(_rsr) if _rsr else float(L2c.get('range_scale', 1.0))
-    lidar2 = _bool(L2c.get('enabled', False))
-    if lidar2:
-        lidar2_topic = L2c['topic']
-        lidar2_topic_deskewed = lidar2_topic + '/deskewed' if deskew_node else lidar2_topic
-        scan_topic = '/lidar_combined'
-    else:
-        scan_topic = lidar_topic_deskewed
-
-    # lio.mode: direct → RTAB-Map dùng THẲNG odometry của FAST-LIO qua TF (camera_init → base_link), không chạy
-    # icp_odometry (khâu ICP này "mù" ở hành lang dài). Mặc định (guess): FAST-LIO chỉ làm điểm đoán cho icp_odometry.
-    lio_direct = lio and str(LIO.get('mode', 'guess')).lower() == 'direct'
-    # (2026-10-22) lio.use_fastlio_cloud: true → RTAB-Map nhận THẲNG đám điểm FAST-LIO đã sửa méo bằng IMU
-    #   (/cloud_registered_body, khung body, 2 LiDAR đã ghép) → BỎ 2 lidar_deskewing + point_cloud_aggregator: làm trùng việc
-    #   sửa méo, aggregator hay tự sập, và chờ TF FAST-LIO tới tf_wait giây rồi dồn hàng (gốc lỗi mất /map trên robot 21/10).
-    #   Đám điểm ra CÙNG LÚC với vị trí FAST-LIO (cùng giờ) → RTAB-Map không phải chờ TF. Cần FAST-LIO đã vá nhẹ
-    #   (scripts/fastlio_patches/patch_lightweight.py: chỉ x y z intensity – bản gốc kèm pháp tuyến giả = 0); chưa vá thì tự dùng cách cũ.
-    fastlio_cloud = lio_direct and _bool(LIO.get('use_fastlio_cloud', False))
-    if fastlio_cloud and not _fastlio_has_lightweight_patch():
-        print('[slam_localization] NOTE: lio.use_fastlio_cloud is true but FAST-LIO on this machine lacks the '
-              'lightweight patch (no publish.vkist_body_xyzi parameter) -> falling back to lidar_deskewing + '
-              'point_cloud_aggregator. Reinstall once: bash scripts/install_fastlio.sh')
-        fastlio_cloud = False
-    if fastlio_cloud:
-        scan_topic = HIDDEN_NS + 'fastlio/cloud_registered_body'
-        deskew_node = False
-    # (2026-10-22) lio direct: KHÔNG node nào cần IMU đã lọc hướng – FAST-LIO dùng IMU thô; RTAB-Map ép 2D
-    #   (Reg/Force3DoF) nên bỏ qua hướng IMU (Rtabmap.cpp: nhánh isSlam2d đứng trước nhánh trọng lực) → không bật Madgwick,
-    #   RTAB-Map không nghe IMU. lio.rtabmap_use_imu: true = như cũ.
-    rtabmap_uses_imu = imu_used and not (lio_direct and not _bool(LIO.get('rtabmap_use_imu', False)))
-    if lio_direct and not rtabmap_uses_imu:
-        imu_filter = False
-        imu_topic = imu_raw_topic
-    print('[slam_localization] RTAB-Map LiDAR input: %s | Madgwick filter: %s | RTAB-Map uses IMU: %s'
-          % (scan_topic, 'ON' if imu_filter else 'off', 'yes' if rtabmap_uses_imu else 'no'))
-
-    max_correspondence_distance = voxel_size * 10.0  # quy tắc của bản gốc
-
-    shared_parameters = {
-        'use_sim_time': use_sim_time,
-        'frame_id': base,
-        'qos': 1,
-        'approx_sync': False,
-        'wait_for_transform': tf_wait,
-        # --- tham số ICP: giữ nguyên bản gốc ---
-        'Icp/PointToPlane': 'true',
-        'Icp/Iterations': '10',
-        'Icp/VoxelSize': str(voxel_size),
-        'Icp/Epsilon': '0.001',
-        'Icp/PointToPlaneK': '20',
-        'Icp/PointToPlaneRadius': '0',
-        'Icp/MaxTranslation': '3',
-        'Icp/MaxCorrespondenceDistance': str(max_correspondence_distance),
-        'Icp/Strategy': '1',
-        'Icp/OutlierRatio': '0.7',
-    }
-    if wheel:
-        # Giống husky_slam3d.launch.py: robot chạy trên sàn phẳng → chỉ ước lượng x, y, góc quay (3 bậc tự do);
-        # một lần khớp ICP không được nhảy quá 1 m so với điểm đoán của odometry ngoài
-        shared_parameters['Reg/Force3DoF'] = 'true'
-        shared_parameters['Icp/MaxTranslation'] = '1'
-
-    icp_odometry_parameters = {
-        'expected_update_rate': float(L['expected_update_rate']),
-        'deskewing': (not fixed_frame_id) and deskewing and not lidar2,
-        'odom_frame_id': odom_frame,
-        'guess_frame_id': fixed_frame_id,
-        'deskewing_slerp': deskewing_slerp,
+# ===================================================================== D. Đường dự phòng
+# Với cấu hình mặc định, các hàm dưới đây KHÔNG tạo node nào. Chúng chỉ chạy khi FAST-LIO chưa có bản vá nhẹ,
+# hoặc cấu hình tắt FAST-LIO / dùng lio.mode: guess (theo ví dụ GitHub lidar3d.launch.py, lidar3d_assemble_x2.launch.py).
+def icp_odometry_node(cfg, s):
+    """icp_odometry của RTAB-Map: đo đường bằng cách khớp các lần quét liên tiếp."""
+    params = {
+        'expected_update_rate': float(cfg['lidar']['expected_update_rate']),
+        'deskewing': (not s.fixed_frame) and s.deskewing and not s.lidar2,
+        'odom_frame_id': s.odom_frame,
+        'guess_frame_id': s.fixed_frame,
+        'deskewing_slerp': s.deskewing_slerp,
         'Odom/ScanKeyFrameThr': '0.4',
-        'OdomF2M/ScanSubtractRadius': str(voxel_size),
+        'OdomF2M/ScanSubtractRadius': str(s.voxel_size),
         'OdomF2M/ScanMaxSize': '15000',
         'OdomF2M/BundleAdjustment': 'false',
         'Icp/CorrespondenceRatio': '0.01',
     }
-    if imu_used:
-        icp_odometry_parameters['wait_imu_to_init'] = True
-    # (tuỳ chọn) mục icp_odometry trong yaml: ghi đè tham số RIÊNG cho node icp_odometry (vd. hành lang dài:
-    # Icp/PointToPlaneMinComplexity, Reg/Force3DoF...). Mục rtabmap trong yaml chỉ vào node rtabmap.
-    icp_odometry_parameters.update({k: str(v) for k, v in (cfg.get('icp_odometry') or {}).items()})
-    icp_odometry_parameters.update(queue_params)
+    if s.imu_used:
+        params['wait_imu_to_init'] = True
+    params.update({k: str(v) for k, v in (cfg.get('icp_odometry') or {}).items()})   # mục icp_odometry: của yaml
+    params.update(s.queue_params)
+    return Node(package='rtabmap_odom', executable='icp_odometry', output='screen',
+                parameters=[_shared_rtabmap_params(s), params], remappings=_rtabmap_remappings(s))
 
-    rtabmap_parameters = {
-        'subscribe_depth': False,
-        'subscribe_rgb': False,
-        'subscribe_odom_info': True,
-        'subscribe_scan_cloud': True,
-        'map_frame_id': map_frame,
-        'odom_sensor_sync': True,
-        'database_path': database,
-        'RGBD/ProximityMaxGraphDepth': '0',
-        'RGBD/ProximityPathMaxNeighbors': '1',
-        'RGBD/AngularUpdate': '0.05',
-        'RGBD/LinearUpdate': '0.05',
-        'Mem/NotLinkedNodesKept': 'false',
-        'Mem/STMSize': '30',
-        'Reg/Strategy': '1',
-        'Icp/CorrespondenceRatio': str(L['min_loop_closure_overlap']),
-    }
-    if lio_direct:     # (lio_direct tính ở trên, cạnh lựa chọn nguồn LiDAR cho RTAB-Map)
-        rtabmap_parameters.update({'subscribe_odom_info': False, 'odom_frame_id': W['frame']})
-    # Tham số bản đồ 2D (Grid/*, RGBD/CreateOccupancyGrid...) lấy thẳng từ file cấu hình (mục rtabmap)
-    # Khoá có "/" (Grid/..., RGBD/...) là tham số thư viện RTAB-Map → chuỗi; khoá không có "/" là tham số ROS của
-    # node (vd odom_tf_angular_variance) → giữ nguyên kiểu số/bool.
-    rtabmap_parameters.update({k: (str(v) if '/' in k else v) for k, v in cfg.get('rtabmap', {}).items()})
 
-    # (tuỳ chọn) loop_closure.enabled: CÔNG TẮC loop closure khi VẼ BẢN ĐỒ (đo trên dataset 13/10, 2026-10-14):
-    #   off (false) – tắt loop: vị trí = odometry (FAST-LIO). Tốt nhất khi odometry đã đúng và lượt ngắn (LIO67: ±0,25°)
-    #   on (true)   – bật loop CHẶT: dự phòng cho lượt dài/khu rộng, odometry trôi tích luỹ (LIO70: lệch thêm ≤0,8°)
-    #   Cả hai: loại nối vòng làm đồ thị sai nhiều (RGBD/OptimizeMaxError, xem dưới).
-    #   RGBD/OptimizeMaxError (loại cả đợt nối vòng nếu sau tối ưu có cạnh sai quá N lần độ lệch chuẩn):
-    #     vẽ bản đồ 2,5 (05/12/2026, cùng range_scale 1.018 + ProximityPathMaxNeighbors 5: khi quay lại hành lang dài
-    #     đã trôi 0,5–0,9 m, ngưỡng 2 loại hết các mối nối MỚI đúng → trượt 0,72 m; 2,5 sửa còn 0,02 m, không hại lượt tốt;
-    #     3 lại tệ hơn. Trước đó 02/12: 2 thay 1), định vị giữ 1 (đã thử nhiều trên robot).
-    #   Ghi đè lúc chạy: ros2 launch ... loop:=on   (src/pipeline/run_pipeline.sh: LOOP=on)
-    #   Định vị (localization) KHÔNG áp 'off': RTAB-Map cần dò chỗ cũ để bám bản đồ.
-    loop_arg = LaunchConfiguration('loop').perform(context).strip().lower()
-    loop_cfg = cfg.get('loop_closure') or {}
-    if loop_arg:
-        loop_mode = loop_arg
-    elif 'enabled' in loop_cfg:
-        loop_mode = 'on' if _bool(loop_cfg['enabled']) else 'off'
-    else:
-        loop_mode = ''
-    if loop_mode not in ('', 'on', 'off'):
-        raise RuntimeError("launch argument loop must be 'on' or 'off', not '%s'" % loop_mode)
-    if loop_mode:
-        rtabmap_parameters.update({'RGBD/LoopClosureIdentityGuess': 'false',
-                                   'RGBD/OptimizeMaxError': '1' if localization else '2.5'})
-        if loop_mode == 'on':
-            rtabmap_parameters['odom_tf_angular_variance'] = 0.0001   # tin góc FAST-LIO hơn → loop khó bẻ góc phòng
-        elif not localization:
-            rtabmap_parameters.update({'RGBD/ProximityBySpace': 'false', 'Rtabmap/LoopThr': '1'})
-    if localization:
-        # RTAB-Map tự nạp tham số LƯU TRONG .db cho khoá nào không đặt qua ROS → bản đồ vẽ với 'off' sẽ kéo theo
-        # ProximityBySpace false + LoopThr 1 vào định vị (không dò chỗ cũ → không sửa được vị trí khai sai, thử 15/10).
-        # Đặt TƯỜNG MINH về mặc định của RTAB-Map (yaml mục rtabmap: ghi khác thì theo yaml).
-        rtabmap_parameters.setdefault('RGBD/ProximityBySpace', 'true')
-        rtabmap_parameters.setdefault('Rtabmap/LoopThr', '0.11')
-
-    arguments = []
-    if localization:
-        rtabmap_parameters['Mem/IncrementalMemory'] = 'False'
-        rtabmap_parameters['Mem/InitWMWithAllNodes'] = 'True'
-        p = cfg.get('initial_pose') or {}
-        if p:
-            # định dạng RTAB-Map: "x y z roll pitch yaw"
-            rtabmap_parameters['initial_pose'] = '%f %f 0 0 0 %f' % (
-                float(p.get('x', 0)), float(p.get('y', 0)), float(p.get('yaw', 0)))
-    else:
-        arguments.append('-d')  # SLAM: xoá database cũ, vẽ bản đồ mới
-
-    # 'scan' (LiDAR 2D) đổi sang tên giả: robot có thể đặt tên đám mây 3D là /scan, tránh nghe trùng
-    # tên "không dùng" đặt dưới /_vkist/ (ẩn khỏi ros2 topic list, như các topic rỗng khác)
-    remappings = [('odom', 'icp_odom'), ('imu', imu_topic if rtabmap_uses_imu else HIDDEN_NS + 'rtabmap/imu_not_used'),
-                  ('scan', 'scan_2d_not_used')]
-    # Định vị do run_on_command.py bật (mode AUTO): chính chương trình nghe lệnh phát /map từ map.pgm (phát lại mỗi
-    # khi có bên nghe mới, kể cả rosbridge nghe kiểu VOLATILE) → /map của RTAB-Map đổi sang tên ẩn, tránh 2 bên cùng
-    # phát /map. Chạy run_localization.py bằng tay thì không có biến này → như cũ.
-    map_remap = []
-    if localization and os.environ.get('VKIST_HIDE_RTABMAP_MAP', '') == '1':
-        map_remap = [('map', HIDDEN_NS + 'rtabmap/map')]
-        print('[slam_localization] /map is published by the command listener (map.pgm); RTAB-Map /map -> %srtabmap/map'
-              % HIDDEN_NS)
-
-    nodes = [
-        Node(package='rtabmap_odom', executable='icp_odometry', output='screen',
-             parameters=[shared_parameters, icp_odometry_parameters],
-             remappings=remappings + [('scan_cloud', scan_topic)]),
-        Node(package='rtabmap_slam', executable='rtabmap', output='screen',
-             parameters=[shared_parameters, rtabmap_parameters],
-             remappings=remappings + [('scan_cloud', scan_topic)] + _hide_topics('rtabmap', RTABMAP_UNUSED_TOPICS)
-             + map_remap,
-             arguments=arguments),
-    ]
-    if lio_direct:
-        nodes.pop(0)                     # bỏ icp_odometry
-
-    publish_static_tf = _bool(frames.get('publish_static_tf', False))
-    if publish_static_tf:
-        nodes.append(_static_tf(base, lidar_frame, tf_lidar1, use_sim_time))
-        if lidar2 and L2c.get('tf_base_to_lidar2'):
-            nodes.append(_static_tf(base, L2c['frame'], L2c['tf_base_to_lidar2'], use_sim_time))
-        # vị trí lắp IMU (frames.tf_base_to_imu) – chỉ khi không khai kiểu cũ tf_lidar_to_imu (tránh imu có 2 frame cha)
-        if frames.get('tf_base_to_imu') and frames.get('imu') and not cfg.get('tf_lidar_to_imu'):
-            nodes.append(_static_tf(base, frames['imu'], frames['tf_base_to_imu'], use_sim_time))
-
-    if lidar2 and not fastlio_cloud:
-        # respawn: bản apt của point_cloud_aggregator tự chết (segfault) khi ~5 s không có dữ liệu
-        # (đã thử 2026-10-13) → LiDAR khởi động chậm/ngắt quãng thì launch tự bật lại node này
+def fallback_lidar_nodes(s):
+    """Sửa méo từng LiDAR (lidar_deskewing) và ghép 2 LiDAR (point_cloud_aggregator) cho RTAB-Map."""
+    nodes = []
+    if s.lidar2 and not s.fastlio_cloud:
+        # respawn: point_cloud_aggregator bản apt tự chết khi ~5 s không có dữ liệu → cho tự bật lại
         nodes.append(Node(
             package='rtabmap_util', executable='point_cloud_aggregator', output='screen',
             respawn=True, respawn_delay=1.0,
-            parameters=[{'use_sim_time': use_sim_time, 'approx_sync': True, 'count': 2,
-                         'frame_id': base, 'fixed_frame_id': fixed_frame_id, 'wait_for_transform': tf_wait,
-                         **queue_params}],
-            remappings=[('cloud1', lidar_topic_deskewed), ('cloud2', lidar2_topic_deskewed),
-                        ('combined_cloud', scan_topic)]))
-
-    if imu_filter:
-        nodes.append(Node(
-            package='imu_filter_madgwick', executable='imu_filter_madgwick_node', output='screen',
-            parameters=[{'use_sim_time': use_sim_time, 'use_mag': False, 'publish_tf': False, 'world_frame': 'enu'}],
-            remappings=[('imu/data_raw', imu_raw_topic), ('imu/data', imu_topic)]))
-
-    # (tuỳ chọn) IMU nằm trong LiDAR, khác frame (vd. Unitree L2: unilidar_lidar → unilidar_imu)
-    t = cfg.get('tf_lidar_to_imu')
-    if t and frames.get('imu'):
-        nodes.append(_static_tf(lidar_frame, frames['imu'], t, use_sim_time))
-
-    if imu_used and not wheel:      # có odometry ngoài thì sửa méo theo khung của nó, không cần khung IMU
-        nodes.append(Node(
-            package='rtabmap_util', executable='imu_to_tf', output='screen',
-            parameters=[{'use_sim_time': use_sim_time,
-                         'fixed_frame_id': fixed_frame_id,
-                         'base_frame_id': base,
-                         'wait_for_transform_duration': 0.001}],
-            remappings=[('imu/data', imu_topic)]))
-
-    if deskew_node:
-        for name, topic in [('lidar_deskewing', lidar_topic)] + ([('lidar2_deskewing', lidar2_topic)] if lidar2 else []):
+            parameters=[{'use_sim_time': s.use_sim_time, 'approx_sync': True, 'count': 2,
+                         'frame_id': s.base, 'fixed_frame_id': s.fixed_frame, 'wait_for_transform': s.tf_wait,
+                         **s.queue_params}],
+            remappings=[('cloud1', _deskewed(s, s.lidar_topic)), ('cloud2', _deskewed(s, s.lidar2_topic)),
+                        ('combined_cloud', s.scan_topic)]))
+    if s.deskew_node:
+        lidars = [('lidar_deskewing', s.lidar_topic)] + ([('lidar2_deskewing', s.lidar2_topic)] if s.lidar2 else [])
+        for name, topic in lidars:
             nodes.append(Node(
                 package='rtabmap_util', executable='lidar_deskewing', name=name, output='screen',
-                parameters=[{'use_sim_time': use_sim_time,
-                             'fixed_frame_id': fixed_frame_id,
-                             'wait_for_transform': tf_wait,
-                             'queue_size': scan_queue,
-                             'slerp': deskewing_slerp}],
-                # input_scan (LiDAR 2D, không dùng) → tên ẩn; đầu ra của nó tự thành …/input_scan/deskewed (cũng ẩn)
+                parameters=[{'use_sim_time': s.use_sim_time,
+                             'fixed_frame_id': s.fixed_frame,
+                             'wait_for_transform': s.tf_wait,
+                             'queue_size': s.scan_queue,
+                             'slerp': s.deskewing_slerp}],
+                # input_scan (LiDAR 2D) không dùng → tên ẩn
                 remappings=[('input_cloud', topic), ('input_scan', HIDDEN_NS + name + '/input_scan')]))
+    return nodes
 
-    if lio:
-        # Thông số FAST-LIO: (a) GỘP trong file cấu hình chính, mục lio.fastlio (2026-10-16, 1 file yaml duy nhất):
-        #   tên topic IMU/LiDAR tự lấy từ topics.imu / lidar1.topic, vị trí LiDAR trong khung IMU (extrinsic_T/R)
-        #   tự tính = tf_body_to_base ∘ lidar1.tf_base_to_lidar1 – ghi rõ trong lio.fastlio thì theo số ghi rõ;
-        #   (b) file riêng lio.config (cách cũ, các cấu hình thử nghiệm) – giữ nguyên số trong file.
-        lio_params = {'use_sim_time': use_sim_time}
-        if isinstance(LIO.get('fastlio'), dict):
-            lio_files = []
-            fl = _flatten_params(LIO['fastlio'])
-            for key, compiled in FASTLIO_PARAM_ALIASES.items():     # tên tiếng Anh trong yaml → tên đã biên dịch
-                if key in fl:
-                    fl[compiled] = fl.pop(key)
-            fl.setdefault('common.imu_topic', imu_raw_topic)
-            fl.setdefault('common.lid_topic', lidar_topic)
-            if 'mapping.extrinsic_T' not in fl or 'mapping.extrinsic_R' not in fl:
-                Rb, tb = _rpy(LIO['tf_body_to_base'])        # base trong khung body (= khung IMU)
-                Rl, tl = _rpy(tf_lidar1)                      # LiDAR trước trong khung base
-                R = [[sum(Rb[i][k] * Rl[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
-                t = [sum(Rb[i][k] * tl[k] for k in range(3)) + tb[i] for i in range(3)]
-                fl.setdefault('mapping.extrinsic_T', [round(v, 4) + 0.0 for v in t])
-                fl.setdefault('mapping.extrinsic_R', [round(v, 4) + 0.0 for row in R for v in row])
-            lio_params.update(fl)
-        else:
-            lio_cfg = str(LIO['config'])
-            if not os.path.isabs(lio_cfg):
-                for base_dir in (os.path.dirname(os.path.abspath(cfg_path)),
-                                 os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'configs')):
-                    if os.path.exists(os.path.join(base_dir, lio_cfg)):
-                        lio_cfg = os.path.join(base_dir, lio_cfg)
-                        break
-            lio_files = [lio_cfg]
-        # lio.dual_lidar: true → ghép LiDAR sau vào khung LiDAR trước (giữ thời gian từng điểm) rồi mới đưa FAST-LIO
-        if _bool(LIO.get('dual_lidar', False)) and lidar2:
-            v6 = lambda t: [float(t[k]) for k in ('x', 'y', 'z', 'roll', 'pitch', 'yaw')]
-            nodes.append(ExecuteProcess(
-                cmd=['python3', os.path.join(NODES_DIR, 'dual_lidar_merger.py'), '--ros-args',
-                     '-p', 'use_sim_time:=%s' % str(use_sim_time).lower(),
-                     '-p', 'front_topic:=%s' % lidar_topic, '-p', 'rear_topic:=%s' % lidar2_topic,
-                     '-p', 'out_topic:=/lidar_lio/points',
-                     '-p', 'tf_front:=%s' % v6(tf_lidar1), '-p', 'tf_rear:=%s' % v6(L2c['tf_base_to_lidar2']),
-                     # hệ số hiệu chỉnh cự ly từng LiDAR (yaml lidar1/lidar2.range_scale, mặc định 1.0;
-                     # tham số launch range_scale_front/rear ghi đè – định vị dùng hệ số đã lưu cùng bản đồ)
-                     '-p', 'range_scale_front:=%s' % range_scale_front, '-p', 'range_scale_rear:=%s' % range_scale_rear],
-                output='screen'))
-            lio_params['common.lid_topic'] = '/lidar_lio/points'
-        if fastlio_cloud:   # FAST-LIO phát đám điểm đã sửa méo (chỉ x y z intensity) cho RTAB-Map, không phát mây khung thế giới
-            lio_params.update({'publish.scan_publish_en': True, 'publish.scan_bodyframe_pub_en': True,
-                               'publish.dense_publish_en': False, 'publish.vkist_body_xyzi': True})
-        # (2026-10-22) lio.omp_wait_policy: passive → 3 luồng song song (OpenMP) của FAST-LIO NGỦ khi chờ việc thay vì
-        #   quay vòng giữ chỗ (mặc định của thư viện) → bớt CPU khi máy bận/ít nhân. '' = như cũ
-        omp = str(LIO.get('omp_wait_policy', '') or '').strip()
-        nodes.append(Node(package='fast_lio', executable='fastlio_mapping', output='screen',
-                          parameters=lio_files + [lio_params],
-                          remappings=_hide_topics('fastlio', FASTLIO_UNUSED_TOPICS),     # chỉ /Odometry + TF (+ mây cho RTAB-Map)
-                          additional_env={'OMP_WAIT_POLICY': omp.upper()} if omp else None))
-        if lio_files == []:
-            print('[slam_localization] FAST-LIO: imu_topic=%s lid_topic=%s extrinsic_T=%s extrinsic_R=%s'
-                  % (lio_params['common.imu_topic'], lio_params['common.lid_topic'],
-                     lio_params['mapping.extrinsic_T'], lio_params['mapping.extrinsic_R']))
-        nodes.append(_static_tf(LIO.get('body_frame', 'body'), base, LIO['tf_body_to_base'], use_sim_time))
-        # /odom cho planner: robot_localization ekf_node ghép vị trí FAST-LIO2 (đã đổi body → base_link bằng
-        #   fastlio_odom_relay.py) với con quay IMU, phát lio.odom_topic đều odom_ekf.frequency Hz ('' = không phát).
-        #   lio.odom_in_map_frame: true → /odom ở khung map (đã cộng phần định vị của RTAB-Map qua TF map → camera_init).
-        odom_topic = LIO.get('odom_topic', '/odom')
-        if odom_topic:
-            nodes += _odometry_nodes(cfg, LIO, odom_topic, base, map_frame, imu_raw_topic, use_sim_time)
 
+def fallback_imu_nodes(s):
+    """Tính hướng từ IMU (Madgwick) và dựng khung ổn định từ IMU (imu_to_tf)."""
+    nodes = []
+    if s.imu_filter:
+        nodes.append(Node(
+            package='imu_filter_madgwick', executable='imu_filter_madgwick_node', output='screen',
+            parameters=[{'use_sim_time': s.use_sim_time, 'use_mag': False, 'publish_tf': False, 'world_frame': 'enu'}],
+            remappings=[('imu/data_raw', s.imu_raw_topic), ('imu/data', s.imu_topic)]))
+    if s.imu_used and not s.lio:         # có FAST-LIO thì sửa méo theo khung của nó, không cần khung từ IMU
+        nodes.append(Node(
+            package='rtabmap_util', executable='imu_to_tf', output='screen',
+            parameters=[{'use_sim_time': s.use_sim_time,
+                         'fixed_frame_id': s.fixed_frame,
+                         'base_frame_id': s.base,
+                         'wait_for_transform_duration': 0.001}],
+            remappings=[('imu/data', s.imu_topic)]))
+    return nodes
+
+
+# ===================================================================== Điểm vào
+def launch_setup(context: LaunchContext, *args, **kwargs):
+    """Đọc cấu hình rồi trả về danh sách node ROS 2 cần chạy. ĐỌC FILE TỪ ĐÂY."""
+    cfg, localization = load_config(context)
+    s = resolve_settings(context, cfg, localization)
+
+    # Đường chạy chính: 2 LiDAR + IMU → FAST-LIO2 → RTAB-Map → /map, rồi EKF → /odom
+    nodes = [rtabmap_node(cfg, s)]
+    nodes += sensor_tf_nodes(cfg, s)
+    if s.lio:
+        nodes += fastlio_nodes(cfg, s)
+        nodes += odometry_nodes(cfg, s)
+
+    # Đường dự phòng: cấu hình mặc định không tạo node nào ở đây
+    if not s.lio_direct:
+        nodes.append(icp_odometry_node(cfg, s))
+    nodes += fallback_lidar_nodes(s)
+    nodes += fallback_imu_nodes(s)
     return nodes
 
 

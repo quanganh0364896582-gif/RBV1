@@ -3,7 +3,7 @@
 #  Pipeline: FAST-LIO2 (odometry LiDAR + IMU) → RTAB-Map (đồ thị keyframe, nối vòng LiDAR, lưới 2D) → /map + /odom
 #  Dùng chung cho VẼ BẢN ĐỒ (run_mapping.py) và ĐỊNH VỊ (run_localization.py).
 #  Mục "localization_lite" ghi đè thêm khi định vị để chạy nhẹ hơn.
-#  Giá trị = cấu hình đã kiểm trên 3 bộ dữ liệu VKIST (newdata 13/10, newdata1 + newdata2 15/10) và trên robot 27/10.
+#  Lý do chọn các giá trị quan trọng + số liệu đo: docs/CONFIGURATION.md. Thuật ngữ: docs/GLOSSARY.md.
 #  Các mục đánh dấu ◄ là chỗ cần xem lại khi robot đổi cảm biến / vị trí lắp.
 # =====================================================================
 
@@ -34,8 +34,8 @@ frames:
   publish_static_tf: true     # true: launch tự phát TF base_link → LiDAR/IMU (robot KHÔNG phát /tf_static)
 
 lidar1:                       # LiDAR TRƯỚC
-  range_scale: 1.018          # hệ số hiệu chỉnh cự ly (2026-12-05): bản đồ ngắn ~1,6–2 % khi robot chạy (đo bằng
-                              #   hàng cột 7,8 m sảnh tầng 1, bag 20/11); 1.018 → đúng tỉ lệ. Lưu cùng bản đồ
+  range_scale: 1.018          # hệ số hiệu chỉnh cự ly: không có thì bản đồ ngắn ~1,6–2 % so với thật.
+                              #   Phải bằng lidar2.range_scale. Lưu cùng bản đồ
                               #   (range_scale.txt), định vị dùng hệ số của bản đồ. Đo lại khi thay/lau LiDAR.
   topic: /lidar_front/points  # ◄
   frame: lidar_front          # ◄
@@ -58,8 +58,8 @@ lidar2:                       # LiDAR SAU
     z: 0.0445
     roll: 0.0
     pitch: 0.0
-    yaw: 3.16515              # ◄ 180° + 1,35°, hiệu chỉnh từ dữ liệu 15/10 (giá đỡ LiDAR sau lệch so với bản vẽ 180°).
-                              #   Dữ liệu 13/10 cần 3.1573. Sai góc này → bản đồ cong.
+    yaw: 3.16515              # ◄ 180° + 1,35°, đo từ dữ liệu (giá đỡ LiDAR sau lệch so với bản vẽ 180°).
+                              #   Rất nhạy: lệch 0,5° là bản đồ cong rõ → kiểm lại sau khi tháo lắp.
 
 lidar:                        # thông số chung cho 2 LiDAR
   expected_update_rate: 18.0  # Hz, ≈ 1,5 × tần số LiDAR (12 Hz)
@@ -160,12 +160,12 @@ rtabmap:                      # tham số node rtabmap (tên theo RTAB-Map, giá
                                       # 0.4 xoá sạch hơn nhưng có thể gọt góc khung cửa sát đường đi; 0 = tắt
   Reg/Force3DoF: "true"           # sàn phẳng: chỉ x, y, góc quay
   RGBD/ProximityAngle: "180"      # nối vòng cả khi đi ngược chiều
-  Icp/MaxCorrespondenceDistance: "2.0"   # nối vòng: cặp điểm xa nhất (dò 28/11 trên bag vòng kín 20/11 11:07)
+  Icp/MaxCorrespondenceDistance: "2.0"   # nối vòng: khoảng cách tối đa để ghép 2 điểm (m)
   Icp/MaxTranslation: "3"              # nối vòng: độ sửa lớn nhất (m)
   Icp/CorrespondenceRatio: "0.05"      # nối vòng: tỉ lệ điểm khớp tối thiểu
-  RGBD/OptimizeMaxErrorRepairRadius: "1"   # remove an old loop link rejected twice in a row (stops chained rejections)
-  RGBD/ProximityPathMaxNeighbors: "5"   # nối vòng: ghép 5 lần quét lân cận khi tìm chỗ cũ (2026-12-05: cùng range_scale,
-                                        #   bag 11:07 4/4 lượt không trượt hành lang; định vị giữ 1, xem localization_lite)
+  RGBD/OptimizeMaxErrorRepairRadius: "1"   # xoá mối nối cũ bị loại 2 lần liên tiếp (tránh loại dây chuyền)
+  RGBD/ProximityPathMaxNeighbors: "5"   # nối vòng: ghép 5 lần quét lân cận khi tìm chỗ cũ → ít trượt dọc
+                                        #   hành lang dài; định vị dùng 1, xem localization_lite
   Icp/Iterations: "30"
   map_always_update: false        # định vị: /map phát 1 lần (TRANSIENT_LOCAL)
 
@@ -180,7 +180,7 @@ localization_lite:            # CHỈ áp khi định vị (bản đồ không �
     RGBD/CreateOccupancyGrid: "false"
     Icp/VoxelSize: "0.1"
     Icp/Iterations: "15"
-    RGBD/ProximityPathMaxNeighbors: "1"   # định vị: như trước (đã thử nhiều trên robot)
+    RGBD/ProximityPathMaxNeighbors: "1"   # vẽ bản đồ dùng 5; định vị 1 là đủ
 
 map_saver:
   free_thresh: 0.196

@@ -11,7 +11,7 @@
 #    Livox-SDK2            c0796f04c143  https://github.com/Livox-SDK/Livox-SDK2      (MIT)
 #  4 chỗ sửa mã nguồn FAST-LIO: C++14 → C++17 (Jazzy cần), hàng đợi IMU 10 → 2000 (IMU HWT905 gửi dồn đợt),
 #  thêm tuỳ chọn ép mặt phẳng mapping.ep_mat_phang (patch_planar_constraint.py, mặc định tắt; yaml: planar_constraint),
-#  bản NHẸ 22/10 (patch_lightweight.py): luồng phụ ikd-Tree thức dậy 1 ms thay vì 100 µs + tuỳ chọn publish.vkist_body_xyzi
+#  bản NHẸ (patch_lightweight.py): luồng phụ ikd-Tree thức dậy 1 ms thay vì 100 µs + tuỳ chọn publish.vkist_body_xyzi
 #  (đám điểm đã sửa méo chỉ x y z intensity cho RTAB-Map)
 # =====================================================================
 set -e

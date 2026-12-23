@@ -7,11 +7,10 @@ MÀN HÌNH XEM BẢN ĐỒ TRỰC TIẾP – cửa sổ riêng trên màn hình 
     /odom (nav_msgs/Odometry, 25 lần/giây (robot_localization), khung map → base_link khi lio.odom_in_map_frame: true)
   và vẽ 30 khung/giây (tham số frame_rate): bản đồ mới hiện dần (chuyển mờ 0,8 s), robot trượt mượt (nội suy,
   trễ 0,25 s), quỹ đạo, lưới 1 m, số liệu (v, ω, quãng đường, thời gian, kích thước bản đồ, diện tích đã quét).
-  NHẸ (2026-10-22, robot yếu: bản cũ vẽ lại cả bản đồ + lưới + quỹ đạo 60 lần/giây ≈ 0,8 nhân CPU): bản đồ + lưới +
+  NHẸ cho máy robot yếu (vẽ lại mọi thứ ở từng khung hình tốn ~0,8 nhân CPU): bản đồ + lưới +
   quỹ đạo vẽ MỘT LẦN vào ảnh đệm gấp đôi cửa sổ; mỗi khung chỉ dời ảnh đệm rồi vẽ robot + số liệu. Ảnh đệm vẽ lại khi
   có /map mới, đổi xoay / phóng / sáng-tối / bật-tắt quỹ đạo, hoặc khi robot đi gần ra mép ảnh đệm.
-  MƯỢT VỚI BẢN ĐỒ LỚN (2026-10-24, newdata2 3201 × 2100 ô, quỹ đạo 8.000 điểm: bấm "Overview" làm ảnh đệm vẽ lại
-  102 lần trong 4 s, mỗi lần ~49 ms → giật): đang phóng/thu thì dùng tạm ảnh đệm cũ vẽ co giãn, chỉ vẽ lại khi lệch tỉ lệ
+  MƯỢT VỚI BẢN ĐỒ LỚN (hàng nghìn ô mỗi chiều, vẽ lại ảnh đệm mất ~50 ms nên dễ giật): đang phóng/thu thì dùng tạm ảnh đệm cũ vẽ co giãn, chỉ vẽ lại khi lệch tỉ lệ
   quá 2 lần, hết phủ cửa sổ hoặc phóng xong; quỹ đạo bớt điểm khi nhìn xa; /map đổi sang ảnh bằng 1 lần tra bảng.
 Chạy (cùng ROS_DOMAIN_ID với RTAB-Map):
   python3 src/nodes/map_viewer.py [--ros-args -p rotation_deg:=-18 -p fullscreen:=true -p show_trajectory:=false
